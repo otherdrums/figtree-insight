@@ -1,0 +1,42 @@
+{
+  "run_meta": {
+    "tasks": "data/tasks/hard10.jsonl",
+    "endpoint": "<inference-server>",
+    "model": "<frozen-model>",
+    "mode": "baseline",
+    "max_turns": 4,
+    "temperature": 0.2,
+    "max_tokens": 1024,
+    "split": null
+  },
+  "modes": {
+    "baseline": {
+      "mode": "baseline",
+      "tasks": 10,
+      "passed": 8,
+      "pass_rate": 80.0,
+      "mean_tokens": 2116.6,
+      "median_tokens": 1090.5,
+      "mean_turns_success": 1.25,
+      "median_turns_success": 1.0,
+      "mean_turns_all": 1.8,
+      "median_turns_all": 1.0,
+      "mean_wall_s": 42.3051,
+      "median_wall_s": 26.895000000000003,
+      "mean_model_wall_s": 42.2532,
+      "mean_compile_test_wall_s": 0.0503,
+      "success_only_mean_tokens": 1220.875,
+      "success_only_median_tokens": 943.5,
+      "success_only_mean_wall_s": 23.676750000000002,
+      "success_only_median_wall_s": 23.159,
+      "failure_modes": {
+        "compile_error": 2
+      },
+      "failure_mode_pct": {
+        "compile_error": 20.0
+      },
+      "insight_used_count": 0,
+      "insight_used_pct": 0.0
+    }
+  }
+}

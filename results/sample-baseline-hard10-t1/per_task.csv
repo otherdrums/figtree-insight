@@ -1,0 +1,11 @@
+task_id,mode,model_id,success,turns_to_solution,loops_to_solution,model_calls,tokens_in_total,tokens_out_total,wall_ms_total,wall_ms_model,wall_ms_compile_test,compile_ok,tests_passed,tests_total,failure_mode,insight_ids
+hard01_ring_buffer,baseline,<frozen-model>,True,1,1,1,204,434,12148,12107,40,True,2,2,,[]
+hard02_csv_field,baseline,<frozen-model>,False,,1,1,168,1024,29518,29498,20,False,0,3,compile_error,[]
+hard03_rle,baseline,<frozen-model>,True,1,1,1,141,826,22886,22844,42,True,3,3,,[]
+hard04_brackets,baseline,<frozen-model>,False,,1,1,120,512,14398,14365,33,False,0,2,compile_error,[]
+hard05_parse_int,baseline,<frozen-model>,False,,1,1,166,1024,29337,29317,19,False,0,2,compile_error,[]
+hard06_word_freq,baseline,<frozen-model>,False,,1,1,163,1024,28709,28690,19,False,0,2,compile_error,[]
+hard07_transpose,baseline,<frozen-model>,True,1,1,1,121,261,7530,7488,42,True,2,2,,[]
+hard08_rle_decode,baseline,<frozen-model>,True,1,1,1,144,655,18095,18050,44,True,2,2,,[]
+hard09_dedupe_sorted,baseline,<frozen-model>,True,1,1,1,117,279,8282,8239,42,True,2,2,,[]
+hard10_palindrome_words,baseline,<frozen-model>,True,1,1,1,126,938,25817,25772,44,True,3,3,,[]
