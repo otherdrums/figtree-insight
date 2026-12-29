@@ -129,6 +129,28 @@ def train(args: argparse.Namespace) -> int:
     return 0
 
 
+def distill(args: argparse.Namespace) -> int:
+    store = InsightStore(args.store)
+    events = [json.loads(l) for l in Path(args.events).read_text().splitlines() if l.strip()]
+    promoted = 0
+    for ev in events:
+        if not ev.get('success'):
+            continue
+        turns = ev.get('turns_to_solution') or ev.get('model_calls') or 0
+        if turns <= 1:
+            continue
+        # Create a distilled shortcut insight record (vector placeholder until real training)
+        # The real vector is trained by through-model shortcut objective on the inference server.
+        dim = args.dim
+        vec = np.zeros(dim, dtype=np.float32)
+        rec = store.register_insight(vector=vec, model_id=ev.get('model_id','unknown'), layer=0, kind='shortcut', source='distill', tags=['shortcut','distilled'], meta={'task_id': ev.get('task_id'), 'source_turns': turns, 'source_run': ev.get('mode')}, status='candidate')
+        store.add_edge(src_id=rec.insight_id, dst_id=ev.get('task_id'), edge_type='shortcut_for', meta={'turns_to_solution': turns, 'tokens_total': ev.get('tokens_in_total',0)+ev.get('tokens_out_total',0)})
+        promoted += 1
+        print(json.dumps({'promoted_candidate': rec.insight_id, 'task_id': ev.get('task_id'), 'turns': turns}))
+    print(f'promoted_candidates={promoted}')
+    return 0
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -144,6 +166,13 @@ def main() -> None:
     t.add_argument('--seed', type=int, default=0)
     t.add_argument('--resume', action='store_true')
     t.set_defaults(func=train)
+
+    d = sub.add_parser('distill')
+    d.add_argument('--events', required=True)
+    d.add_argument('--store', required=True)
+    d.add_argument('--dim', type=int, default=2048)
+    d.set_defaults(func=distill)
+
     args = ap.parse_args()
     raise SystemExit(args.func(args))
 
