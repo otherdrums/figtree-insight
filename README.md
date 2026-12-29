@@ -56,6 +56,15 @@ python3 -m bench.cli run \
 
 Outputs: `events.jsonl`, `per_task.csv`, `summary.json`, `summary.md` (side-by-side stats).
 
+## Baseline sample (real run, sanitized)
+
+See `results/sample-baseline-kr10/summary.md`.
+
+- 10/10 tasks passed (100%)
+- mean tokens: 642.3
+- mean turns (success): 1.1
+- one natural multi-turn case: `kr06_strindex` solved in 2 turns (first compile failure, second success) — used as the shortcut-distillation demo case
+
 ## What "done" looks like
 
 See the Definition of Done in [`DEMO.md`](DEMO.md). In short: a third party can reproduce a measured C benchmark lift (pass rate and/or tokens/turns/time) using residual insights on the control+inference split, with full stats, no frozen-weight updates, and complete attribution.
