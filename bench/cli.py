@@ -22,6 +22,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         recs = store.list_insights(status="active")[: args.top_k]
         insight_ids = [r.insight_id for r in recs]
         print(f"using insights: {insight_ids}")
+    system_hint = None
+    if args.hints_file:
+        import json as _json
+        hints = _json.loads(Path(args.hints_file).read_text())
+        # v1: global hints joined
+        if isinstance(hints, list):
+            system_hint = "\n".join(hints)
+        elif isinstance(hints, dict):
+            system_hint = "\n".join(hints.get("global", []))
     results = run_suite(
         tasks,
         endpoint=args.endpoint,
@@ -31,6 +40,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         temperature=args.temperature,
         max_tokens=args.max_tokens,
         insight_ids=insight_ids,
+        system_hint=system_hint,
     )
     run_meta = {
         "tasks": args.tasks,
@@ -83,6 +93,7 @@ def main() -> None:
     r.add_argument("--limit", type=int, default=None)
     r.add_argument("--insights", default=None, help="Path to insight store (enables treatment mode)")
     r.add_argument("--top-k", type=int, default=1)
+    r.add_argument("--hints-file", default=None, help="JSON file with distilled text hints (text-insight mode)")
     r.add_argument("--out", required=True)
     r.set_defaults(func=cmd_run)
 

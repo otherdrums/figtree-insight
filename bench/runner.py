@@ -151,10 +151,14 @@ def run_task(
     temperature: float = 0.2,
     max_tokens: int = 1024,
     insight_ids: list[str] | None = None,
+    system_hint: str | None = None,
     timeout: int = 300,
 ) -> TaskResult:
+    system = "You write correct, minimal C programs. Return only the full C source code in a single ```c block. No explanation."
+    if system_hint:
+        system += "\n\nKnown pitfalls / insights for this task class:\n" + system_hint
     messages: list[dict[str, str]] = [
-        {"role": "system", "content": "You write correct, minimal C programs. Return only the full C source code in a single ```c block. No explanation."},
+        {"role": "system", "content": system},
         {"role": "user", "content": task.prompt},
     ]
     turns: list[TurnResult] = []

@@ -1,0 +1,13 @@
+{
+  "global": [
+    "Use only standard C (stdio.h, stdlib.h, string.h, ctype.h). Avoid POSIX-only functions like getline; use fgets or getchar instead.",
+    "Keep code compact and complete. Always include all closing braces and a final return 0; do not truncate.",
+    "For parsing tasks, handle edge cases explicitly: empty input, trailing newlines, quoted fields, and negative numbers.",
+    "When using fixed buffers, size them generously (e.g. 4096) and check bounds.",
+    "Prefer simple fgets/scanf/getchar loops over complex dynamic line readers."
+  ],
+  "by_tag": {
+    "parsing": ["Use a small state machine; for CSV handle quoted commas and doubled quotes."],
+    "stack": ["Use a fixed-size array stack when max size is bounded by input length."]
+  }
+}
