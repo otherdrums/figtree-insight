@@ -4,7 +4,7 @@ A self-learning residual-insight demo for C programming tasks.
 
 **Core idea:** a small external JEPA (trained on a control host) predicts residual "insight" boundaries that are injected into a frozen Qwen model served on an inference server via a patched `llama-server` (gfx906/furnace fork overlay). The frozen model weights never change. A Pi (pi.dev) harness solves C tasks, logs trajectories, and distills successful multi-turn solutions into shortcut insights so future attempts are faster and cheaper.
 
-> Status: v0.1 scaffold + baseline benchmark harness + insight store + furnace overlay design. Residual injection patch is being developed as a separate overlay on top of the inference fork (not merged upstream).
+> Status: residual boundary injection **works** (crystal-layer control-vector injection into a frozen Qwen4-35B: zero-vector == baseline, non-zero steers logits). Insight API (register/apply/clear/capabilities) live as a separate furnace overlay. A torch JEPA (text -> boundary) trains on the control host via REINFORCE against the frozen model. See `server/patch/STATUS.md`.
 
 ## What this repo contains
 
@@ -70,7 +70,7 @@ Outputs: `events.jsonl`, `per_task.csv`, `summary.json`, `summary.md` (side-by-s
 
 See `results/sample-baseline-hard10-t1/`, `results/sample-baseline-hard10-t4/`, `results/sample-treatment-hard10-t4-hints/`.
 
-This demonstrates the self-improvement loop (failures -> distilled insights -> higher pass rate). The text-hint channel is implemented now; the residual-boundary injection channel is specified in `server/patch/` (v1 embd-prefix reference, v2 crystal-layer target).
+This demonstrates the self-improvement loop (failures -> distilled insights -> higher pass rate). In addition, the **residual-boundary channel is now implemented and verified**: `server/patch/insight-v1.patch` adds `/insights/{capabilities,register,apply,clear}` which inject a learned vector at the crystal layer (layer 24) via llama.cpp control vectors. A torch JEPA (`insight/jepa.py`) predicts the boundary from task text and is trained via REINFORCE against the frozen model over HTTP.
 
 ## What "done" looks like
 
