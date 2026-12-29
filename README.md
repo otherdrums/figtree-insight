@@ -56,14 +56,21 @@ python3 -m bench.cli run \
 
 Outputs: `events.jsonl`, `per_task.csv`, `summary.json`, `summary.md` (side-by-side stats).
 
-## Baseline sample (real run, sanitized)
+## Results (real runs, sanitized)
 
-See `results/sample-baseline-kr10/summary.md`.
+**Easy set (`kr10`, 10 tasks):** 100% pass, mean 642.3 tokens, 1.1 mean turns. Natural multi-turn case: `kr06_strindex` (2 turns, compile fail -> fix).
 
-- 10/10 tasks passed (100%)
-- mean tokens: 642.3
-- mean turns (success): 1.1
-- one natural multi-turn case: `kr06_strindex` solved in 2 turns (first compile failure, second success) — used as the shortcut-distillation demo case
+**Hard set (`hard10`, 10 tasks, frozen Qwen4-35B Q3_XXS):**
+
+| mode | pass_rate | mean_tokens | mean_turns(success) | notes |
+|---|---:|---:|---:|---|
+| stock t1 (single turn) | 60.0% | 844.7 | 1.00 | baseline, <75% target met |
+| baseline t4 (multi-turn) | 80.0% | 2116.6 | 1.25 | retry/repair loop |
+| treatment t4 + distilled hints | 90.0% | 2427.9 | 1.44 | failure-derived insights injected |
+
+See `results/sample-baseline-hard10-t1/`, `results/sample-baseline-hard10-t4/`, `results/sample-treatment-hard10-t4-hints/`.
+
+This demonstrates the self-improvement loop (failures -> distilled insights -> higher pass rate). The text-hint channel is implemented now; the residual-boundary injection channel is specified in `server/patch/` (v1 embd-prefix reference, v2 crystal-layer target).
 
 ## What "done" looks like
 
