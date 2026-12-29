@@ -1,165 +1,147 @@
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 89f884e..e53941e 100644
+index 89f884e..a6fde4d 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -430,6 +430,10 @@ struct server_slot {
-     std::function<void(int /* id_slot */)>   callback_on_release;
-     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
- 
-+    // figtree-insight v1
-+    bool insight_prefix_done = false;
-+    llama_pos insight_pos_offset = 0;
-+
-     // this is for printing timings with slot progress, not part of metrics
-     int64_t t_print_last = 0;
-     int32_t n_gen_last = 0;
-@@ -480,6 +484,10 @@ struct server_slot {
-         audio_commit_rows.clear();
-         inp_embd.clear();
-         rt.reset();
-+
-+        // figtree-insight v1
-+        insight_prefix_done = false;
-+        insight_pos_offset = 0;
-     }
- 
-     void init_sampler() const {
-@@ -4398,6 +4406,16 @@ private:
- 
-                     const int32_t n_decision_first = slot.task->type == SERVER_TASK_TYPE_DECISION ? slot.task->decision.pos_first() : -1;
- 
-+                    // figtree-insight v1: decode residual insight boundary at position 0
-+                    // in its own batch (llama.cpp rejects mixed embd+token batches), then
-+                    // shift subsequent text-token positions forward by 1.
-+                    if (!slot.task->params.insight_embd.empty() && !slot.insight_prefix_done) {
-+                        const auto & ivec = slot.task->params.insight_embd;
-+                        const int32_t n_embd = llama_model_n_embd_inp(model_tgt);
-+                        SLT_WRN(slot, "insight: boundary dim=%zu received; residual injection disabled in this build (serving baseline)\n", ivec.size());
-+                        slot.insight_prefix_done = true;
-+                    }
-+
-                     // add prompt tokens for processing in the current batch
-                     while (slot.prompt.n_tokens() < slot.task->n_tokens() && batch.size() < n_batch) {
-                         // get next token to process
-@@ -4429,7 +4447,7 @@ private:
-                         // streaming hook can mirror t_h_nextn into ctx_dft.
-                         add_ok &= batch.add(slot.id,
-                             cur_tok,
--                            /* pos       = */ slot.prompt.tokens.pos_next(),
-+                            /* pos       = */ slot.prompt.tokens.pos_next() + slot.insight_pos_offset,
-                             /* output    = */ slot.need_embd(),
-                             /* is_prompt = */ true);
-                         if (!slot.task->decision.order.empty()) {
-@@ -4554,6 +4572,23 @@ private:
-         const auto & input_tokens = slot.task->tokens;
-         const auto n_tokens_prev = batch.size();
- 
-+        // figtree-insight v1: prepend insight embedding rows once at prompt start
-+        if (slot.task && !slot.task->params.insight_embd.empty() && slot.prompt.n_tokens() == 0 && slot.insight_prefix_done == false) {
-+            const int32_t n_embd = batch.n_embd;
-+            const auto & ivec = slot.task->params.insight_embd;
-+            if ((int32_t) ivec.size() == n_embd) {
-+                const llama_pos p = slot.prompt.tokens.pos_next();
-+                const llama_pos pos[GGML_MROPE_SECTIONS] = { p, p, p, 0 };
-+                bool add_ok = batch.add_embd(slot.id, ivec.data(), pos, false, true);
-+                GGML_ASSERT(add_ok);
-+                slot.prompt.tokens.push_back(0); // position placeholder
-+                SRV_INF("insight: injected embd prefix for slot %d (dim=%d)\n", slot.id, n_embd);
-+            } else {
-+                SRV_WRN("insight: bad dim %zu expected %d, skipping\n", ivec.size(), n_embd);
-+            }
-+            slot.insight_prefix_done = true;
-+        }
-+
-         while (slot.prompt.n_tokens() < slot.task->n_tokens()) {
-             const auto cur_token_idx = slot.prompt.n_tokens();
-             const llama_token cur_tok = input_tokens[cur_token_idx];
-@@ -5335,6 +5370,12 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
-             task.id_slot = json_value(data, "id_slot", -1);
-             sse_ping_interval = task.params.sse_ping_interval;
- 
-+            // figtree-insight v1: optional insight embedding prefix
-+            if (data.contains("insight_embd") && data.at("insight_embd").is_array()) {
-+                task.params.insight_embd = data.at("insight_embd").get<std::vector<float>>();
-+                task.params.insight_mode = json_value(data, "insight_mode", std::string("embd_prefix_v1"));
-+            }
-+
-             // OAI-compat
-             task.params.res_type          = res_type;
-             task.params.oaicompat_cmpl_id = completion_id;
-diff --git a/tools/server/server-task.h b/tools/server/server-task.h
-index 234cd36..3c7ba52 100644
---- a/tools/server/server-task.h
-+++ b/tools/server/server-task.h
-@@ -128,6 +128,10 @@ struct task_params {
-     // Embeddings
-     int32_t embd_normalize = 2; // (-1=none, 0=max absolute int16, 1=taxicab, 2=Euclidean/L2, >2=p-norm)
- 
-+    // figtree-insight v1: optional insight embedding prefix (n_embd floats)
-+    std::vector<float> insight_embd;
-+    std::string insight_mode;
-+
-     json format_logit_bias(const std::vector<llama_logit_bias> & logit_bias) const;
-     json to_json(bool only_metrics = false) const;
- };
-diff --git a/tools/server/server.cpp b/tools/server/server.cpp
-index ad76a5d..e8a4a0d 100644
---- a/tools/server/server.cpp
-+++ b/tools/server/server.cpp
-@@ -2,6 +2,10 @@
- #include "server-context.h"
- #include "server-http.h"
- #include "server-models.h"
+@@ -2,6 +2,7 @@
+ #include <atomic>
+ #include <thread>
+ #include "base64.hpp"
 +#include "server-insight.h"
-+#include "base64.hpp"
-+#include <nlohmann/json.hpp>
-+#include <cstring>
- #include "server-cors-proxy.h"
- #include "server-stream.h"
- #include "server-tools.h"
-@@ -183,6 +187,45 @@ static bool server_prepare_params(common_params & params, server_role_type role_
+ #include "server-chat.h"
+ #include "server-common.h"
+ #include "server-decision.h"
+@@ -1034,6 +1035,7 @@ static bool add_mtmd_chunk(const server_slot & slot, const mtmd_input_chunk * ch
  
- // the API of every server; a router points the handlers in routes at its proxies before calling this
- static void server_register_routes(server_http_context & ctx_http, server_routes & routes) {
-+    ctx_http.get ("/insights/capabilities", [](const server_http_req &) -> server_http_res_ptr {
-+        auto res = std::make_unique<server_http_res>();
-+        res->status = 200;
-+        nlohmann::json body = {
+ struct server_context_impl {
+     friend struct server_context;
++    friend struct server_routes;
+ 
+ public:
+     // only use these pointers outside of this class:
+@@ -6634,6 +6636,96 @@ void server_routes::init_routes() {
+         res->ok(result->to_json());
+         return res;
+     };
++
++    this->get_insight_capabilities = [this](const server_http_req &) {
++        auto res = create_response();
++        const int n_layer = llama_model_n_layer(this->ctx_server.model_tgt);
++        const int crystal = (int) (0.6 * n_layer + 0.5);
++        res->ok(json{
 +            {"ok", true},
-+            {"supports", {"capabilities", "register"}},
 +            {"patch", "figtree-insight-v1"},
-+            {"insights_registered", global_insight_registry().size()}
-+        };
-+        res->data = body.dump();
++            {"supports", json::array({"register", "apply", "clear"})},
++            {"n_layer", n_layer},
++            {"n_embd", llama_model_n_embd_inp(this->ctx_server.model_tgt)},
++            {"crystal_layer_default", crystal},
++            {"insights_registered", (int) global_insight_registry().size()}
++        });
 +        return res;
-+    });
-+    ctx_http.post("/insights/register", [](const server_http_req & req) -> server_http_res_ptr {
-+        auto res = std::make_unique<server_http_res>();
++    };
++
++    this->post_insight_register = [this](const server_http_req & req) {
++        auto res = create_response();
 +        try {
-+            auto body = nlohmann::json::parse(req.body);
++            const json body = json::parse(req.body);
 +            insight_record r;
 +            r.id = body.at("insight_id").get<std::string>();
 +            r.layer = body.value("layer", -1);
 +            if (body.contains("vector_b64")) {
-+                std::string b64 = body.at("vector_b64").get<std::string>();
-+                std::string decoded = base64::decode(b64);
++                std::string decoded = base64::decode(body.at("vector_b64").get<std::string>());
 +                if (decoded.size() % sizeof(float) != 0) throw std::runtime_error("bad vector size");
 +                r.vec.resize(decoded.size() / sizeof(float));
 +                std::memcpy(r.vec.data(), decoded.data(), decoded.size());
++                double s = 0; for (float x : r.vec) s += (double)x*x; r.norm = (float)std::sqrt(s);
 +            } else if (body.contains("vector")) {
 +                r.vec = body.at("vector").get<std::vector<float>>();
 +            }
-+            r.norm = insight_vec_norm(r.vec);
++            if (r.vec.empty()) throw std::runtime_error("no vector provided");
 +            const int dim = (int) r.vec.size();
 +            const std::string id = r.id;
 +            global_insight_registry().upsert(std::move(r));
-+            nlohmann::json out = {{"ok", true}, {"insight_id", id}, {"dim", dim}, {"norm", insight_vec_norm(global_insight_registry().get(id, r) ? r.vec : std::vector<float>{})}};
-+            res->status = 200; res->data = out.dump();
++            res->ok(json{{"ok", true}, {"insight_id", id}, {"dim", dim}});
 +        } catch (const std::exception & e) {
-+            res->status = 400; res->data = nlohmann::json({{"error", e.what()}}).dump();
++            res->error(format_error_response(e.what(), ERROR_TYPE_INVALID_REQUEST));
 +        }
 +        return res;
-+    });
++    };
++
++    this->post_insight_apply = [this](const server_http_req & req) {
++        auto res = create_response();
++        try {
++            const json body = json::parse(req.body);
++            std::vector<float> vec;
++            int layer = -1;
++            if (body.contains("insight_id")) {
++                insight_record r;
++                if (!global_insight_registry().get(body.at("insight_id").get<std::string>(), r)) {
++                    throw std::runtime_error("unknown insight_id");
++                }
++                vec = r.vec;
++                layer = body.value("layer", r.layer);
++            } else if (body.contains("vector_b64")) {
++                std::string decoded = base64::decode(body.at("vector_b64").get<std::string>());
++                const float * sp = reinterpret_cast<const float *>(decoded.data());
++                vec.assign(sp, sp + decoded.size() / sizeof(float));
++                layer = body.at("layer").get<int>();
++            } else {
++                vec = body.at("vector").get<std::vector<float>>();
++                layer = body.at("layer").get<int>();
++            }
++            const int n_embd = llama_model_n_embd_inp(this->ctx_server.model_tgt);
++            const int n_layer = llama_model_n_layer(this->ctx_server.model_tgt);
++            if ((int) vec.size() != n_embd) throw std::runtime_error("vector dim != n_embd");
++            if (layer < 1 || layer >= n_layer) throw std::runtime_error("layer out of [1, n_layer)");
++            // llama_adapter_cvec expects a flat per-layer buffer (n_embd x n_layer),
++            // with data for layer L at offset (L-1)*n_embd. Build a zeroed buffer with
++            // the insight vector placed at the target layer.
++            std::vector<float> flat((size_t) n_embd * n_layer, 0.0f);
++            std::copy(vec.begin(), vec.end(), flat.begin() + (size_t) (layer - 1) * n_embd);
++            const int err = llama_set_adapter_cvec(this->ctx_server.ctx_tgt, flat.data(), flat.size(), n_embd, layer, layer);
++            if (err != 0) throw std::runtime_error("llama_set_adapter_cvec failed");
++            res->ok(json{{"ok", true}, {"layer", layer}, {"n_embd", n_embd}, {"n_layer", n_layer}});
++        } catch (const std::exception & e) {
++            res->error(format_error_response(e.what(), ERROR_TYPE_INVALID_REQUEST));
++        }
++        return res;
++    };
++
++    this->post_insight_clear = [this](const server_http_req &) {
++        auto res = create_response();
++        llama_set_adapter_cvec(this->ctx_server.ctx_tgt, nullptr, 0, 0, 0, 0);
++        res->ok(json{{"ok", true}});
++        return res;
++    };
+ }
+ 
+ std::unique_ptr<server_res_generator> server_routes::handle_slots_save(const server_http_req & req, int id_slot) {
+diff --git a/tools/server/server-context.h b/tools/server/server-context.h
+index 2c91d53..1c2e05d 100644
+--- a/tools/server/server-context.h
++++ b/tools/server/server-context.h
+@@ -143,6 +143,10 @@ struct server_routes {
+     server_http_context::handler_t post_systemone;
+     server_http_context::handler_t get_lora_adapters;
+     server_http_context::handler_t post_lora_adapters;
++    server_http_context::handler_t get_insight_capabilities;
++    server_http_context::handler_t post_insight_register;
++    server_http_context::handler_t post_insight_apply;
++    server_http_context::handler_t post_insight_clear;
+ 
+     // to be used in router mode
+     json get_model_info() const;
+diff --git a/tools/server/server.cpp b/tools/server/server.cpp
+index ad76a5d..3c25e7a 100644
+--- a/tools/server/server.cpp
++++ b/tools/server/server.cpp
+@@ -183,6 +183,10 @@ static bool server_prepare_params(common_params & params, server_role_type role_
+ 
+ // the API of every server; a router points the handlers in routes at its proxies before calling this
+ static void server_register_routes(server_http_context & ctx_http, server_routes & routes) {
++    ctx_http.get ("/insights/capabilities",    ex_wrapper(routes.get_insight_capabilities));
++    ctx_http.post("/insights/register",        ex_wrapper(routes.post_insight_register));
++    ctx_http.post("/insights/apply",           ex_wrapper(routes.post_insight_apply));
++    ctx_http.post("/insights/clear",           ex_wrapper(routes.post_insight_clear));
      ctx_http.get ("/health",                   ex_wrapper(routes.get_health)); // public endpoint (no API key check)
      ctx_http.get ("/v1/health",                ex_wrapper(routes.get_health)); // public endpoint (no API key check)
      ctx_http.get ("/metrics",                  ex_wrapper(routes.get_metrics));

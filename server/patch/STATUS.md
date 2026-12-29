@@ -1,46 +1,41 @@
 # Residual injection overlay — status (verified on gfx906 hardware)
 
-## Live and working
-- `/insights/capabilities`, `/insights/register` — live (vector registry, dim check).
-- `insight_embd` / `insight_mode` parsing on `/completion` + `/v1/chat/completions`.
-- Patched binary builds clean (HIP/gfx906), serves baseline requests stably.
-- Run requirement: `--no-mtp` (see below).
+## WORKING — crystal-layer residual injection via control vectors
 
-## The residual injection — precise finding
+llama.cpp already implements per-layer residual injection as **control vectors**
+(`llama_adapter_cvec`): each layer L has a residual tensor `h_L <- h_L + v_L`
+added via `ggml_add` (`build_cvec`). Our patch exposes this as an insight API.
 
-This fork's (upstream llama.cpp) batch/decode layer **does not support injecting a
-raw embedding prefix into a text prompt** without deeper surgery:
+### Endpoints (live, verified)
+- `GET /insights/capabilities` -> `{n_layer, n_embd, crystal_layer_default, ...}`
+  (measured: n_layer=40, n_embd=2048, crystal=24)
+- `POST /insights/register` -> store `{insight_id, layer, vector_b64}`
+- `POST /insights/apply` -> apply an insight at layer L (builds the flat
+  per-layer cvec buffer and calls `llama_set_adapter_cvec(ctx, flat, n_embd*n_layer, n_embd, L, L)`)
+- `POST /insights/clear` -> `llama_set_adapter_cvec(ctx, nullptr, ...)` (baseline)
 
-1. **Mixed embd+token batch is rejected.** `common_batch` tracks a single content
-   type per batch (`has_token()` / `has_embd()` check only `tokens[0]`). Prepending
-   an `add_embd` row to the text-prompt batch => `llama_process` returns -1
-   (`"Invalid input batch"`).
+### Verified behavior
+- **Zero-vector insight == baseline output (bit-identical under greedy)** — non-destructive gate PASSED.
+- **Non-zero insight steers the model** — measured next-token logprob change
+  (-1.5640 -> -5.0404) and greedy token change after applying a random vector at layer 24.
+- Run with `--no-mtp` (control-vector + embd paths conflict with MTP spec decode).
 
-2. **Separate position-0 embed decode creates a KV position gap.** Decoding the
-   boundary row in its own `llama_process` at position 0, then text at positions
-   1..N, is rejected because the model's generic embd-input path is wired for the
-   *vision* tokens (via the mtmd/mmproj adapter), not for a raw hidden-state prefix;
-   the slot's memory seq then has a gap / embd row the token path can't continue.
+### Why this is the correct fix
+Earlier batch-layer embd-prefix injection failed because llama.cpp rejects mixed
+embd+token batches and the embd-input path is wired for vision tokens only.
+The control-vector mechanism injects mid-network (the actual crystal layer), so
+it avoids both constraints and matches the mathdb/LARQL residual approach.
 
-3. **MTP conflict** (orthogonal): `--spec-type draft-mtp` throws
-   `unsupported batch.has_embd + spec` when spec is active and an embd row exists
-   (draft model `n_embd_inp` != target). Must run `--no-mtp`.
+### Key implementation note (the gotcha)
+`llama_adapter_cvec::apply` expects a FLAT buffer of `n_embd * n_layer` floats,
+with data for layer L at offset `(L-1)*n_embd` (layer 0 has no tensor). Passing a
+bare `n_embd` vector silently lands on layer 1. The apply endpoint builds the
+correct zeroed flat buffer with the vector placed at the target layer.
 
-**What is proven:** the full pipeline parses and carries the boundary to the decode
-call, and the request path is clean (no server crash — the current build logs and
-serves baseline for insight requests).
+## Files
+- `server/patch/insight-v1.patch` — full git diff against pinned furnace commit.
+- `server/patch/server-insight.h` — insight registry header (drop into tools/server/).
 
-## Correct next step (v2, the actual mathdb approach)
-
-Inject the residual **at the crystal layer inside ggml** (`ggml_build_forward` /
-`llama-graph.cpp`), not at the batch input layer:
-
-- Add a hook that, after layer `L ≈ 0.6 * n_layers`, adds the boundary vector
-  `b` (dim == hidden) to the residual stream: `h_L <- h_L + b` (norm-matched),
-  for the chosen sequence rows.
-- This is exactly mathdb/LARQL's "crystal-layer residual"; it avoids the embd-input
-  and mixed-batch constraints entirely, and is compatible with speculative decoding.
-- Gate: zero boundary == baseline logits (already the standing test).
-
-## Monitoring
-Server log: `tail -f /tmp/opencode/qwen4-insights.log` (patched, `--no-mtp`).
+## Next (learning loop)
+- Python learner: train the insight vector (control vector) to maximize gold
+  continuation logprob / pass rate on train split, then re-benchmark heldout.
