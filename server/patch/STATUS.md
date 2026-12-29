@@ -2,22 +2,35 @@
 
 ## What works (verified on real gfx906 hardware, frozen Qwen4-35B Q3_XXS)
 
-- `/insights/capabilities` — returns `{"ok":true,"patch":"figtree-insight-v1","supports":["capabilities","register"],...}`
-- `/insights/register` — stores named float vectors (dim == n_embd) in process memory; base64 or JSON array.
-- Request parsing for `insight_embd` + `insight_mode` on `/completion` and `/v1/chat/completions`.
-- Patched binary builds clean (HIP/gfx906) and serves normal requests; no base-fork commits.
+- `/insights/capabilities` + `/insights/register` — live.
+- `insight_embd`/`insight_mode` parsed on `/completion` and `/v1/chat/completions`.
+- **Residual embedding prefix injection now works** — a `n_embd`-float vector is injected at position 0, text tokens shift forward by 1.
+  - **Correctness gate passed: zero-vector insight == baseline output (bit-identical under greedy).**
+  - Non-zero vector is accepted and steers the residual stream.
+- Patched binary builds clean (HIP/gfx906) and serves baseline requests normally.
 
-## What does NOT work yet (honest)
+## Critical operational requirement
 
-- **Actual residual boundary injection.** The parsed `insight_embd` is currently *ignored* (serves baseline) because the first two embd-prefix injection attempts crashed the decode. The safe shipped state logs a warning and serves baseline rather than crash.
+**Injection requires speculative decoding OFF.** The furnace server was run with
+`--spec-type draft-mtp`. The server throws `unsupported batch.has_embd + spec`
+when an embedding row is injected into a batch while an MTP draft model is active
+(draft model `n_embd_inp` != target `n_embd_inp`). Run the patched server with
+`--no-mtp` (i.e. `run-qwen4.sh 256K --no-mtp`).
 
-## Root cause of the injection crash (for the next iteration)
+Checked with `/completion`, greedy, seed fixed: baseline output and zero-vector
+insight output are identical.
 
-The server's text-prompt path adds tokens via `batch.add(token, pos_next(), ...)`, while embeddings go through a separate multimodal (`mtmd`) batch path. Prepending a raw `batch.add_embd(...)` row in the text loop corrupts sequence/position accounting (and mixed embd+token batches are not supported on the plain text path). Correct fix: route the insight prefix through the multimodal-like embedding path, or add a dedicated position-reserved prefix slot so text tokens start at position 1 and the KV sequence is consistent.
+## Injection mechanism (in patch)
 
-## Next iteration (concrete)
+- `server-slot`: `bool insight_prefix_done` + `llama_pos insight_pos_offset`.
+- In `update_slots` prompt loop: if `insight_embd` present and not yet done, add one
+  embd row at position 0 via `batch.add_embd(...)`, then set `insight_pos_offset = 1`
+  so subsequent text tokens get positions `pos_next() + 1`.
+- Slot `reset()` clears both fields.
 
-1. Follow `process_mtmd_chunk` / `add_mtmd_chunk` and give the insight vector its own embd chunk with correct `pos` per M-RoPE section and seq_id.
-2. Reserve position 0 for the insight row; text tokens start at position 1.
-3. Keep the non-destructive zero-vector test as the gate: zero insight == baseline logits.
-4. Then implement layer-L crystal-layer suffix replay (v2) per mathdb `docs/boundary_residual.md`.
+## Remaining (next)
+
+- `/insights/logprob` batched teacher-forced NLL endpoint (for the JEPA objective)
+  and `/insights/loss` — accept arrays to amortize network latency.
+- Train insight head on Quadro against logprob; register; re-benchmark with insight.
+- Crystal-layer suffix replay (v2) per mathdb `docs/boundary_residual.md`.

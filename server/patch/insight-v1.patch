@@ -1,31 +1,63 @@
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 89f884e..343cbc4 100644
+index 89f884e..1044f6c 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -430,6 +430,9 @@ struct server_slot {
+@@ -430,6 +430,10 @@ struct server_slot {
      std::function<void(int /* id_slot */)>   callback_on_release;
      std::function<void(const server_slot &)> callback_on_reset; // called before reset()
  
 +    // figtree-insight v1
 +    bool insight_prefix_done = false;
++    llama_pos insight_pos_offset = 0;
 +
      // this is for printing timings with slot progress, not part of metrics
      int64_t t_print_last = 0;
      int32_t n_gen_last = 0;
-@@ -4398,6 +4401,12 @@ private:
+@@ -480,6 +484,10 @@ struct server_slot {
+         audio_commit_rows.clear();
+         inp_embd.clear();
+         rt.reset();
++
++        // figtree-insight v1
++        insight_prefix_done = false;
++        insight_pos_offset = 0;
+     }
+ 
+     void init_sampler() const {
+@@ -4398,6 +4406,23 @@ private:
  
                      const int32_t n_decision_first = slot.task->type == SERVER_TASK_TYPE_DECISION ? slot.task->decision.pos_first() : -1;
  
-+                    // figtree-insight v1: residual injection (disabled in this build to avoid decode crash)
++                    // figtree-insight v1: prepend residual insight embedding at position 0,
++                    // text tokens shift forward by 1 via insight_pos_offset.
 +                    if (!slot.task->params.insight_embd.empty() && !slot.insight_prefix_done) {
-+                        SLT_WRN(slot, "insight: residual injection requested (dim=%zu) but disabled in this build; ignoring (serving baseline)\n", slot.task->params.insight_embd.size());
++                        const auto & ivec = slot.task->params.insight_embd;
++                        const int32_t n_embd = batch.n_embd;
++                        if ((int32_t) ivec.size() == n_embd) {
++                            const llama_pos pos[GGML_MROPE_SECTIONS] = { 0, 0, 0, 0 };
++                            bool aok = batch.add_embd(slot.id, ivec.data(), pos, false, true);
++                            GGML_ASSERT(aok);
++                            slot.insight_pos_offset = 1;
++                            SLT_INF(slot, "insight: injected embd prefix dim=%d pos=0 offset=1\n", n_embd);
++                        } else {
++                            SLT_WRN(slot, "insight: bad dim %zu expected %d, skipping\n", ivec.size(), n_embd);
++                        }
 +                        slot.insight_prefix_done = true;
 +                    }
 +
                      // add prompt tokens for processing in the current batch
                      while (slot.prompt.n_tokens() < slot.task->n_tokens() && batch.size() < n_batch) {
                          // get next token to process
-@@ -4554,6 +4563,23 @@ private:
+@@ -4429,7 +4454,7 @@ private:
+                         // streaming hook can mirror t_h_nextn into ctx_dft.
+                         add_ok &= batch.add(slot.id,
+                             cur_tok,
+-                            /* pos       = */ slot.prompt.tokens.pos_next(),
++                            /* pos       = */ slot.prompt.tokens.pos_next() + slot.insight_pos_offset,
+                             /* output    = */ slot.need_embd(),
+                             /* is_prompt = */ true);
+                         if (!slot.task->decision.order.empty()) {
+@@ -4554,6 +4579,23 @@ private:
          const auto & input_tokens = slot.task->tokens;
          const auto n_tokens_prev = batch.size();
  
@@ -49,7 +81,7 @@ index 89f884e..343cbc4 100644
          while (slot.prompt.n_tokens() < slot.task->n_tokens()) {
              const auto cur_token_idx = slot.prompt.n_tokens();
              const llama_token cur_tok = input_tokens[cur_token_idx];
-@@ -5335,6 +5361,12 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
+@@ -5335,6 +5377,12 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
              task.id_slot = json_value(data, "id_slot", -1);
              sse_ping_interval = task.params.sse_ping_interval;
  
