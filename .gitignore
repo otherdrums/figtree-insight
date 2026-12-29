@@ -1,0 +1,30 @@
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.eggs/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+*.swp
+
+# Local data / builds
+data/sources/
+server/build/
+results/runs/
+*.gguf
+*.safetensors
+*.pt
+*.npy
+!tests/fixtures/*.npy
+
+# Node
+node_modules/
+dist/
+
+# Secrets/env
+.env
+.env.*
