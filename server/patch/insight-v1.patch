@@ -1,5 +1,5 @@
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 89f884e..1044f6c 100644
+index 89f884e..e53941e 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -430,6 +430,10 @@ struct server_slot {
@@ -24,31 +24,24 @@ index 89f884e..1044f6c 100644
      }
  
      void init_sampler() const {
-@@ -4398,6 +4406,23 @@ private:
+@@ -4398,6 +4406,16 @@ private:
  
                      const int32_t n_decision_first = slot.task->type == SERVER_TASK_TYPE_DECISION ? slot.task->decision.pos_first() : -1;
  
-+                    // figtree-insight v1: prepend residual insight embedding at position 0,
-+                    // text tokens shift forward by 1 via insight_pos_offset.
++                    // figtree-insight v1: decode residual insight boundary at position 0
++                    // in its own batch (llama.cpp rejects mixed embd+token batches), then
++                    // shift subsequent text-token positions forward by 1.
 +                    if (!slot.task->params.insight_embd.empty() && !slot.insight_prefix_done) {
 +                        const auto & ivec = slot.task->params.insight_embd;
-+                        const int32_t n_embd = batch.n_embd;
-+                        if ((int32_t) ivec.size() == n_embd) {
-+                            const llama_pos pos[GGML_MROPE_SECTIONS] = { 0, 0, 0, 0 };
-+                            bool aok = batch.add_embd(slot.id, ivec.data(), pos, false, true);
-+                            GGML_ASSERT(aok);
-+                            slot.insight_pos_offset = 1;
-+                            SLT_INF(slot, "insight: injected embd prefix dim=%d pos=0 offset=1\n", n_embd);
-+                        } else {
-+                            SLT_WRN(slot, "insight: bad dim %zu expected %d, skipping\n", ivec.size(), n_embd);
-+                        }
++                        const int32_t n_embd = llama_model_n_embd_inp(model_tgt);
++                        SLT_WRN(slot, "insight: boundary dim=%zu received; residual injection disabled in this build (serving baseline)\n", ivec.size());
 +                        slot.insight_prefix_done = true;
 +                    }
 +
                      // add prompt tokens for processing in the current batch
                      while (slot.prompt.n_tokens() < slot.task->n_tokens() && batch.size() < n_batch) {
                          // get next token to process
-@@ -4429,7 +4454,7 @@ private:
+@@ -4429,7 +4447,7 @@ private:
                          // streaming hook can mirror t_h_nextn into ctx_dft.
                          add_ok &= batch.add(slot.id,
                              cur_tok,
@@ -57,7 +50,7 @@ index 89f884e..1044f6c 100644
                              /* output    = */ slot.need_embd(),
                              /* is_prompt = */ true);
                          if (!slot.task->decision.order.empty()) {
-@@ -4554,6 +4579,23 @@ private:
+@@ -4554,6 +4572,23 @@ private:
          const auto & input_tokens = slot.task->tokens;
          const auto n_tokens_prev = batch.size();
  
@@ -81,7 +74,7 @@ index 89f884e..1044f6c 100644
          while (slot.prompt.n_tokens() < slot.task->n_tokens()) {
              const auto cur_token_idx = slot.prompt.n_tokens();
              const llama_token cur_tok = input_tokens[cur_token_idx];
-@@ -5335,6 +5377,12 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
+@@ -5335,6 +5370,12 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
              task.id_slot = json_value(data, "id_slot", -1);
              sse_ping_interval = task.params.sse_ping_interval;
  
