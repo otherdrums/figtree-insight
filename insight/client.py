@@ -8,62 +8,47 @@ import requests
 
 
 class InsightServerClient:
-    """Client for the patched llama-server-insights endpoints.
-
-    Falls back gracefully for baseline servers that don't have insight endpoints.
-    """
+    """Client for the patched llama-server-insights endpoints (control-vector residual injection)."""
 
     def __init__(self, endpoint: str, timeout: int = 300):
         self.endpoint = endpoint.rstrip("/")
         self.timeout = timeout
 
-    def health(self) -> dict[str, Any]:
-        r = requests.get(f"{self.endpoint}/health", timeout=self.timeout)
+    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        r = requests.post(f"{self.endpoint}{path}", json=payload, timeout=self.timeout)
         r.raise_for_status()
         return r.json()
 
-    def props(self) -> dict[str, Any]:
-        r = requests.get(f"{self.endpoint}/props", timeout=self.timeout)
+    def _get(self, path: str) -> dict[str, Any]:
+        r = requests.get(f"{self.endpoint}{path}", timeout=self.timeout)
         r.raise_for_status()
         return r.json()
 
     def capabilities(self) -> dict[str, Any]:
-        r = requests.get(f"{self.endpoint}/insights/capabilities", timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+        return self._get("/insights/capabilities")
 
-    def register_insight(self, *, insight_id: str, vector: np.ndarray, layer: int | None = None, meta: dict[str, Any] | None = None) -> dict[str, Any]:
+    def register(self, *, insight_id: str, vector: np.ndarray, layer: int | None = None, meta: dict[str, Any] | None = None) -> dict[str, Any]:
         vec = np.asarray(vector, dtype=np.float32).reshape(-1)
-        payload = {
+        return self._post("/insights/register", {
             "insight_id": insight_id,
             "layer": layer,
-            "dtype": "f32",
             "vector_b64": base64.b64encode(vec.tobytes()).decode("ascii"),
-            "dim": int(vec.shape[0]),
-            "norm": float(np.linalg.norm(vec)),
             "meta": meta or {},
-        }
-        r = requests.post(f"{self.endpoint}/insights/register", json=payload, timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+        })
 
-    def logprob(self, *, prompt: str, continuation: str, insight_ids: list[str] | None = None) -> dict[str, Any]:
-        payload = {"prompt": prompt, "continuation": continuation, "insight_ids": insight_ids or []}
-        r = requests.post(f"{self.endpoint}/insights/logprob", json=payload, timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+    def apply(self, *, insight_id: str | None = None, vector: np.ndarray | None = None, layer: int) -> dict[str, Any]:
+        payload: dict[str, Any] = {"layer": layer}
+        if insight_id is not None:
+            payload["insight_id"] = insight_id
+        elif vector is not None:
+            vec = np.asarray(vector, dtype=np.float32).reshape(-1)
+            payload["vector_b64"] = base64.b64encode(vec.tobytes()).decode("ascii")
+        else:
+            raise ValueError("insight_id or vector required")
+        return self._post("/insights/apply", payload)
 
-    def loss(self, *, prompt: str, gold_continuation: str, insight_ids: list[str] | None = None, objective: str = "nll") -> dict[str, Any]:
-        payload = {"prompt": prompt, "gold_continuation": gold_continuation, "insight_ids": insight_ids or [], "objective": objective}
-        r = requests.post(f"{self.endpoint}/insights/loss", json=payload, timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+    def clear(self) -> dict[str, Any]:
+        return self._post("/insights/clear", {})
 
-    def chat_completion(self, *, messages: list[dict[str, str]], model: str, insight_ids: list[str] | None = None, insight_mode: str = "off", **kwargs: Any) -> dict[str, Any]:
-        payload: dict[str, Any] = {"model": model, "messages": messages, "stream": False, **kwargs}
-        if insight_ids:
-            payload["insight_ids"] = insight_ids
-            payload["insight_mode"] = insight_mode
-        r = requests.post(f"{self.endpoint}/v1/chat/completions", json=payload, timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+    def completion(self, *, prompt: str, n_predict: int = 32, temperature: float = 0.0, seed: int = 0, n_probs: int = 0) -> dict[str, Any]:
+        return self._post("/completion", {"prompt": prompt, "n_predict": n_predict, "temperature": temperature, "seed": seed, "n_probs": n_probs})
