@@ -76,7 +76,7 @@ def load_tasks(path: str | Path) -> list[Task]:
     return tasks
 
 
-def _chat_completion(endpoint: str, model: str, messages: list[dict[str, str]], *, temperature: float = 0.2, max_tokens: int = 1024, timeout: int = 300) -> dict[str, Any]:
+def _chat_completion(endpoint: str, model: str, messages: list[dict[str, str]], *, temperature: float = 0.2, max_tokens: int = 1024, timeout: int = 300, insight_ids: list[str] | None = None, insight_mode: str = "off") -> dict[str, Any]:
     url = endpoint.rstrip("/") + "/v1/chat/completions"
     payload = {
         "model": model,
@@ -85,6 +85,9 @@ def _chat_completion(endpoint: str, model: str, messages: list[dict[str, str]], 
         "max_tokens": max_tokens,
         "stream": False,
     }
+    if insight_ids:
+        payload["insight_ids"] = insight_ids
+        payload["insight_mode"] = insight_mode
     r = requests.post(url, json=payload, timeout=timeout)
     r.raise_for_status()
     return r.json()
@@ -163,7 +166,7 @@ def run_task(
     for turn_idx in range(max_turns):
         m0 = time.time()
         try:
-            resp = _chat_completion(endpoint, model, messages, temperature=temperature, max_tokens=max_tokens, timeout=timeout)
+            resp = _chat_completion(endpoint, model, messages, temperature=temperature, max_tokens=max_tokens, timeout=timeout, insight_ids=insight_ids, insight_mode=('suffix_replay' if insight_ids else 'off'))
         except Exception as e:
             wall = int((time.time() - m0) * 1000)
             turns.append(TurnResult(turn_idx=turn_idx, loop_idx=turn_idx, response_text="", token_in=0, token_out=0, wall_ms=wall, error=str(e), insight_ids=insight_ids))

@@ -14,6 +14,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         tasks = [t for t in tasks if t.split == args.split]
     if args.limit:
         tasks = tasks[: args.limit]
+    insight_ids = []
+    if args.insights:
+        from insight.store import InsightStore
+        store = InsightStore(args.insights)
+        # simple v1: pick top utility insights globally (task-specific retrieval later)
+        recs = store.list_insights(status="active")[: args.top_k]
+        insight_ids = [r.insight_id for r in recs]
+        print(f"using insights: {insight_ids}")
     results = run_suite(
         tasks,
         endpoint=args.endpoint,
@@ -22,6 +30,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         max_turns=args.max_turns,
         temperature=args.temperature,
         max_tokens=args.max_tokens,
+        insight_ids=insight_ids,
     )
     run_meta = {
         "tasks": args.tasks,
@@ -72,6 +81,8 @@ def main() -> None:
     r.add_argument("--max-tokens", type=int, default=1024)
     r.add_argument("--split", default=None)
     r.add_argument("--limit", type=int, default=None)
+    r.add_argument("--insights", default=None, help="Path to insight store (enables treatment mode)")
+    r.add_argument("--top-k", type=int, default=1)
     r.add_argument("--out", required=True)
     r.set_defaults(func=cmd_run)
 
