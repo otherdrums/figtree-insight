@@ -88,7 +88,7 @@ def main() -> None:
     r.add_argument("--mode", default="baseline")
     r.add_argument("--max-turns", type=int, default=4)
     r.add_argument("--temperature", type=float, default=0.2)
-    r.add_argument("--max-tokens", type=int, default=1024)
+    r.add_argument("--max-tokens", type=int, default=1536)
     r.add_argument("--split", default=None)
     r.add_argument("--limit", type=int, default=None)
     r.add_argument("--insights", default=None, help="Path to insight store (enables treatment mode)")

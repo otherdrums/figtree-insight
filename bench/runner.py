@@ -184,13 +184,22 @@ def run_task(
         tin = int(usage.get("prompt_tokens") or 0)
         tout = int(usage.get("completion_tokens") or 0)
         total_in += tin; total_out += tout
+        if not text.strip():
+            tr = TurnResult(turn_idx=turn_idx, loop_idx=turn_idx, response_text=text, token_in=tin, token_out=tout, wall_ms=wall,
+                            compile_ok=None, tests_passed=0, tests_total=len(task.tests), pivotal=False,
+                            success_after_turn=False, insight_ids=insight_ids, error="empty_response")
+            turns.append(tr)
+            last_failure = "empty_response: model returned no code"
+            messages.append({"role": "assistant", "content": text})
+            messages.append({"role": "user", "content": "You returned an empty response. Return only the full C source code in a single ```c block."})
+            continue
         code = _extract_code(text)
         compile_ok, passed, total, failure, cwall = _compile_and_test(code, task)
         ct_ms += cwall
         success = compile_ok and passed == total
         tr = TurnResult(turn_idx=turn_idx, loop_idx=turn_idx, response_text=text, token_in=tin, token_out=tout, wall_ms=wall,
                         compile_ok=compile_ok, tests_passed=passed, tests_total=total, pivotal=success and turn_idx > 0,
-                        success_after_turn=success, insight_ids=insight_ids)
+                        success_after_turn=success, insight_ids=insight_ids, error=failure)
         turns.append(tr)
         if success:
             total_ms = int((time.time() - t0) * 1000)
