@@ -28,3 +28,9 @@ dist/
 # Secrets/env
 .env
 .env.*
+
+# Local machine/runtime records (never commit)
+server/FURNACE_BASE.local.md
+server/*.local.md
+.figtree/
+checkpoints/
