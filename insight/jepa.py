@@ -57,7 +57,7 @@ def reward_on(task, client, model, boundary, layer):
     client.apply(vector=boundary, layer=layer)
     try:
         r = run_task(task, endpoint=client.endpoint, model=model, mode="treatment",
-                     max_turns=1, temperature=0.0, max_tokens=1024)
+                     max_turns=1, temperature=0.0, max_tokens=500)
     finally:
         client.clear()
     if r.tests_total == 0:
@@ -72,8 +72,8 @@ def main() -> None:
     ap.add_argument("--endpoint", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--layer", type=int, default=None)
-    ap.add_argument("--epochs", type=int, default=3)
-    ap.add_argument("--samples", type=int, default=15)
+    ap.add_argument("--epochs", type=int, default=2)
+    ap.add_argument("--samples", type=int, default=8)
     ap.add_argument("--lr", type=float, default=0.3)
     ap.add_argument("--sigma", type=float, default=2.0)
     ap.add_argument("--seed", type=int, default=0)
