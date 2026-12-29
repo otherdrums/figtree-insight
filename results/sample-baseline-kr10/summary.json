@@ -1,0 +1,38 @@
+{
+  "run_meta": {
+    "tasks": "data/tasks/kr10.jsonl",
+    "endpoint": "<inference-server>",
+    "model": "<frozen-model>",
+    "mode": "baseline",
+    "max_turns": 4,
+    "temperature": 0.2,
+    "max_tokens": 1024,
+    "split": null
+  },
+  "modes": {
+    "baseline": {
+      "mode": "baseline",
+      "tasks": 10,
+      "passed": 10,
+      "pass_rate": 100.0,
+      "mean_tokens": 642.3,
+      "median_tokens": 495.0,
+      "mean_turns_success": 1.1,
+      "median_turns_success": 1.0,
+      "mean_turns_all": 1.1,
+      "median_turns_all": 1.0,
+      "mean_wall_s": 13.5086,
+      "median_wall_s": 10.7095,
+      "mean_model_wall_s": 13.4687,
+      "mean_compile_test_wall_s": 0.0391,
+      "success_only_mean_tokens": 642.3,
+      "success_only_median_tokens": 495.0,
+      "success_only_mean_wall_s": 13.5086,
+      "success_only_median_wall_s": 10.7095,
+      "failure_modes": {},
+      "failure_mode_pct": {},
+      "insight_used_count": 0,
+      "insight_used_pct": 0.0
+    }
+  }
+}

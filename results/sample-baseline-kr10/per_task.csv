@@ -1,0 +1,11 @@
+task_id,mode,model_id,success,turns_to_solution,loops_to_solution,model_calls,tokens_in_total,tokens_out_total,wall_ms_total,wall_ms_model,wall_ms_compile_test,compile_ok,tests_passed,tests_total,failure_mode,insight_ids
+kr01_echo_line,baseline,<frozen-model>,True,1,1,1,91,351,9757,9724,32,True,2,2,,[]
+kr02_count_chars,baseline,<frozen-model>,True,1,1,1,79,157,4484,4454,30,True,2,2,,[]
+kr03_count_lines,baseline,<frozen-model>,True,1,1,1,78,277,7891,7854,36,True,2,2,,[]
+kr04_trim_blanks,baseline,<frozen-model>,True,1,1,1,84,229,6675,6642,32,True,2,2,,[]
+kr05_reverse_string,baseline,<frozen-model>,True,1,1,1,120,428,11662,11628,34,True,2,2,,[]
+kr06_strindex,baseline,<frozen-model>,True,2,2,2,829,1382,40333,40267,64,True,3,3,,[]
+kr07_atoi,baseline,<frozen-model>,True,1,1,1,101,460,13155,13113,41,True,3,3,,[]
+kr08_malloc_reverse,baseline,<frozen-model>,True,1,1,1,108,222,6511,6470,40,True,2,2,,[]
+kr09_word_count,baseline,<frozen-model>,True,1,1,1,97,674,19108,19071,37,True,2,2,,[]
+kr10_unique_lines,baseline,<frozen-model>,True,1,1,1,105,551,15510,15464,45,True,2,2,,[]
