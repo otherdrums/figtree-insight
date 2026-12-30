@@ -332,8 +332,8 @@ handler = """    this->post_insight_clear = [this](const server_http_req &) {
 
             std::vector<server_task> tasks;
             for (size_t pi = 0; pi < pairs.size(); pi++) {
-                llama_tokens ptok = tokenize_mixed(vocab, json(pairs[pi].first), true, false);
-                llama_tokens ctok = tokenize_mixed(vocab, json(pairs[pi].second), false, false);
+                llama_tokens ptok = tokenize_mixed(vocab, json(pairs[pi].first), true, true);
+                llama_tokens ctok = tokenize_mixed(vocab, json(pairs[pi].second), false, true);
                 if (ptok.empty()) {
                     res->error(format_error_response("prompt tokenizes to zero tokens", ERROR_TYPE_INVALID_REQUEST));
                     return res;
