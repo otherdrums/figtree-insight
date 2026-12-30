@@ -19,7 +19,7 @@ combined patch: **`insight-v2.diff`** (apply scripts: `patch_cvec.py` then
   `llama_set_adapter_cvec(ctx, flat, n_embd*n_layer, n_embd, L, L)`.
 - `POST /insights/clear` `{}` → `llama_set_adapter_cvec(ctx, nullptr, …)` (baseline).
 - `POST /insights/logprob` `{pairs:[{prompt, continuation}, …]}` →
-  `{logprobs:[{index, logprob, n_scored}, …]}` (summed logsoftmax over the
+  `{logprobs:[{index, logprob, n_scored, per_token}, …]}` (summed logsoftmax over the
   continuation tokens under the applied boundary).
 
 ### Verified behavior

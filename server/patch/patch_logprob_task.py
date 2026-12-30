@@ -76,6 +76,7 @@ struct server_task_result_logprob : server_task_result {
     double  logprob  = 0.0;
     int32_t n_scored = 0;
     int32_t n_tokens = 0;
+    std::vector<float> per_token;
 
     virtual json to_json() override;
 };
@@ -108,7 +109,8 @@ json server_task_result_logprob::to_json() {
     return json {
         {"index",    index},
         {"logprob",  logprob},
-        {"n_scored", n_scored},
+        {"n_scored",  n_scored},
+        {"per_token", per_token},
     };
 }
 """,
@@ -261,7 +263,9 @@ send_logprob = """        SLT_DBG(slot, "%s", "sending embeddings\\n");
             for (int v = 0; v < n_vocab; v++) {
                 sum += (double) expf((float) (logits[v] - maxl));
             }
-            total += (double) (logits[target] - maxl) - std::log(sum);
+            const double lp = (double) (logits[target] - maxl) - std::log(sum);
+            total += lp;
+            res->per_token.push_back((float) lp);
             n_scored++;
         }
         res->logprob  = total;

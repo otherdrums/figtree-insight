@@ -49,7 +49,7 @@ All endpoints are additive; the stock chat/completion API is unchanged.
   Activates the boundary server-wide via `llama_set_adapter_cvec(ctx, vec, n_embd, n_embd, layer, layer)`.
 - `POST /insights/clear` `{}` → `{ok}`. Restores pure baseline (nullptr cvec).
 - `POST /insights/logprob` `{pairs: [{prompt, continuation}, ...]}` →
-  `{logprobs: [{index, logprob, n_scored}, ...]}`. Teacher-forced: decodes
+  `{logprobs: [{index, logprob, n_scored, per_token}, ...]}`. Teacher-forced: decodes
   prompt+continuation in one pass, sums logsoftmax over the continuation tokens
   under the **currently applied boundary**. Continuations are capped at 480 tokens.
 

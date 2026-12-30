@@ -81,7 +81,7 @@ GET  /insights/capabilities         -> {ok, patch, supports, n_layer, n_embd, cr
 POST /insights/register  {insight_id, layer?, vector_b64}            -> {ok, insight_id, dim}
 POST /insights/apply     {insight_id} | {vector_b64, layer}          -> {ok, layer, n_embd, n_layer}
 POST /insights/clear     {}                                          -> {ok}
-POST /insights/logprob   {pairs:[{prompt, continuation}, ...]}       -> {logprobs:[{index, logprob, n_scored}, ...]}
+POST /insights/logprob   {pairs:[{prompt, continuation}, ...]}       -> {logprobs:[{index, logprob, n_scored, per_token}, ...]}
 ```
 
 - `crystal_layer_default = round(0.6 · n_layer)`.
