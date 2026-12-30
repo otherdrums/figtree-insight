@@ -48,3 +48,19 @@ correct zeroed flat buffer with the vector placed at the target layer.
   (`SERVER_TASK_TYPE_LOGPROB`), mirroring the embedding/LoRA task plumbing
   (`post_embeddings` -> `SERVER_TASK_TYPE_EMBEDDING` -> slot decode -> read logits via
   `llama_get_logits_ith`), and return the summed logsoftmax over continuation tokens.
+
+## Update: FA vector kernel + dense reward endpoint
+- **FA quants fix:** server warns `no FlashAttention vector kernel compiled for K/V types
+  q8_0-q5_0, converting K and V to f16 instead (slow)`. The launcher uses `-ctk q8_0
+  -ctv q5_0`. Fixed by reconfiguring `GGML_CUDA_FA_QUANTS="q8_0-q5_0;q8_0-q8_0;q4_0-q4_0;
+  f16-f16;bf16-bf16;f8_e4m3-f8_e4m3"` (fork compiles one `fattn-vec-instance-<K>-<V>.cu`
+  per pair). **Numerics change -> all baselines must be redone after the rebuild.**
+- **`/insights/logprob` implemented as a main-loop task** (`SERVER_TASK_TYPE_LOGPROB`),
+  mirroring the embedding/decision path: handler tokenizes prompt+continuation, posts a
+  task, the slot pipeline decodes the full sequence (output flag on every prompt token via
+  `need_embd()`), and at `SLOT_STATE_DONE_PROMPT` `send_logprob()` reads
+  `llama_get_logits_ith(ctx, i)` per position, sums logsoftmax over the continuation
+  tokens, and posts `server_task_result_logprob` back. No handler-thread GPU calls.
+- Files touched: `tools/server/{server-task.h,server-task.cpp,server-context.h,
+  server-context.cpp,server.cpp}`. Applied by `patch_logprob_task.py` on top of the
+  cvec overlay.

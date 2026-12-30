@@ -12,6 +12,11 @@
 
 ## Benchmark (hard15, frozen Qwen4-35B Q3_XXS, seed=42)
 
+> ⚠️ **Superseded.** The server has been rebuilt with the `q8_0-q5_0` FlashAttention
+> vector kernel (was falling back to f16 K/V conversion — different numerics AND slower).
+> All numbers below predate that rebuild and are kept for the record only.
+> Authoritative baselines: 5-seed sweep (`results/runs/baseline-hard15-t1-5seed`) after the rebuild.
+
 | mode | pass rate | mean turns | mean tokens | notes |
 |---|---:|---:|---:|---|
 | t1 (single turn) | 73.3% (11/15) | 1.00 | 462 | stock baseline |
