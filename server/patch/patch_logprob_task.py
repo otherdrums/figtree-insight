@@ -395,9 +395,11 @@ open(f"{ROOT}/tools/server/server.cpp", "w").write(p)
 
 # ---------- 6) capabilities advertise logprob ----------
 p = open(f"{ROOT}/tools/server/server-context.cpp").read()
-q = '{"supports", json::array({"register", "apply", "clear"})},'
+q = '{"supports", json::array({"register", "apply", "apply-multi", "clear"})},'
 assert q in p
-p = p.replace(q, '{"supports", json::array({"register", "apply", "clear", "logprob"})},', 1)
+p = p.replace(
+    q, '{"supports", json::array({"register", "apply", "apply-multi", "clear", "logprob"})},', 1
+)
 open(f"{ROOT}/tools/server/server-context.cpp", "w").write(p)
 
 print("all anchors ok")
