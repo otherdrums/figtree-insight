@@ -39,3 +39,12 @@ correct zeroed flat buffer with the vector placed at the target layer.
 ## Next (learning loop)
 - Python learner: train the insight vector (control vector) to maximize gold
   continuation logprob / pass rate on train split, then re-benchmark heldout.
+
+## Update: dense reward (`/insights/logprob`)
+- Attempted teacher-forced logprob via a raw forward pass in the HTTP handler.
+- **Crashes the server**: a raw `llama_process`/`llama_synchronize` on the handler thread is
+  not thread-safe in this fork (crash in httplib thread-pool worker). Not committed.
+- Correct approach: run it on the main loop as a dedicated task type
+  (`SERVER_TASK_TYPE_LOGPROB`), mirroring the embedding/LoRA task plumbing
+  (`post_embeddings` -> `SERVER_TASK_TYPE_EMBEDDING` -> slot decode -> read logits via
+  `llama_get_logits_ith`), and return the summed logsoftmax over continuation tokens.
