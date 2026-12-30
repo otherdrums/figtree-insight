@@ -53,7 +53,11 @@ def main() -> None:
     ap.add_argument("--n-seeds", type=int, default=12)
     ap.add_argument("--seed-base", type=int, default=900000)
     ap.add_argument("--skip-focused", action="store_true", help="only run the noise floor")
-    ap.add_argument("--stock-dir", default="results/runs/baseline-hard15-t1-5seed")
+    ap.add_argument(
+        "--stock-dir",
+        required=True,
+        help="stock 5-seed sweep dir matched to the CURRENT server config (diffs compare against it)",
+    )
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
