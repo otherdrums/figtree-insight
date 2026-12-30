@@ -1,0 +1,22 @@
+{
+  "skills": {
+    "parse_int": ["hard05_parse_int"],
+    "dedupe_sorted": ["hard09_dedupe_sorted"],
+    "rpn": ["hard14_eval_rpn"],
+    "lru": ["hard11_lru2"]
+  },
+  "composites": {
+    "comp01_parse_dedupe": [
+      {"task": "hard05_parse_int", "w": 1.0},
+      {"task": "hard09_dedupe_sorted", "w": 1.0}
+    ],
+    "comp02_rpn_hex": [
+      {"task": "hard14_eval_rpn", "w": 1.0},
+      {"task": "hard05_parse_int", "w": 1.0}
+    ],
+    "comp03_lru_hex": [
+      {"task": "hard11_lru2", "w": 1.0},
+      {"task": "hard05_parse_int", "w": 1.0}
+    ]
+  }
+}

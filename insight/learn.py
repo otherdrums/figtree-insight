@@ -120,6 +120,13 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=0.5)
     ap.add_argument("--delta", type=float, default=1.0)
     ap.add_argument("--rank", type=int, default=0, help="SPSA subspace rank (0 = full dim)")
+    ap.add_argument(
+        "--base",
+        default=None,
+        help="comma-separated list of path[:coeff] to npy boundaries loaded and "
+        "applied ALWAYS during training; SPSA then learns a residual delta on top "
+        "of the base composition (figtree chained-refinement node).",
+    )
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--norm-cap", type=float, default=8.0)
     ap.add_argument("--tag", default="", help="Technique label for experiment tracking")
@@ -168,17 +175,50 @@ def main() -> None:
         B = B.astype(np.float32)
         w = np.zeros(args.rank, dtype=np.float32)
 
-        def make_insight(wv: np.ndarray) -> np.ndarray:
+        def make_delta(wv: np.ndarray) -> np.ndarray:
             return (B @ wv).astype(np.float32)
 
         pert_dim = args.rank
     else:
         w = np.zeros(dim, dtype=np.float32)
 
-        def make_insight(wv: np.ndarray) -> np.ndarray:
+        def make_delta(wv: np.ndarray) -> np.ndarray:
             return wv.astype(np.float32)
 
         pert_dim = dim
+
+    # Optional chained-refinement base: SPSA trains a residual delta on top of a
+    # fixed composition of already-trained boundaries (figtree graph edge).
+    # insight = base + delta; the base is applied on every evaluation.
+    base_vec = np.zeros(dim, dtype=np.float32)
+    base_parts: list[tuple[str, float]] = []
+    if args.base:
+        for spec in args.base.split(","):
+            spec = spec.strip()
+            if not spec:
+                continue
+            coeff = 1.0
+            if ":" in spec:
+                path, coeff_s = spec.split(":", 1)
+                coeff = float(coeff_s)
+            else:
+                path = spec
+            v = np.load(path).astype(np.float32).reshape(-1)
+            if v.size != dim:
+                raise SystemExit(f"--base {path}: dim {v.size} != model dim {dim}")
+            base_vec = base_vec + coeff * v
+            base_parts.append((path, coeff))
+        print(
+            json.dumps(
+                {
+                    "base_parts": [[p, c] for p, c in base_parts],
+                    "base_norm": round(float(np.linalg.norm(base_vec)), 3),
+                }
+            )
+        )
+
+    def make_insight(wv: np.ndarray) -> np.ndarray:
+        return (base_vec + make_delta(wv)).astype(np.float32)
 
     insight = make_insight(w)
 
@@ -205,6 +245,8 @@ def main() -> None:
             "r_cur": round(r_cur, 4),
             "best": round(best[1], 4),
             "norm": round(float(np.linalg.norm(insight)), 2),
+            "delta_norm": round(float(np.linalg.norm(make_delta(w))), 4),
+            "base_norm": round(float(np.linalg.norm(base_vec)), 4),
             "rank": args.rank,
             "tag": args.tag,
         }
@@ -215,6 +257,10 @@ def main() -> None:
 
     insight, r_best = best
     np.save(args.out, insight)
+    if args.base:
+        delta_path = args.out.replace(".npy", "-delta.npy")
+        np.save(delta_path, insight - base_vec)
+        print(json.dumps({"saved_delta": delta_path}))
     print(
         json.dumps(
             {"saved": args.out, "train_reward": r_best, "norm": float(np.linalg.norm(insight))}
