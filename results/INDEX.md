@@ -33,7 +33,9 @@ Training set (stable failures): hard05, hard09, hard11, hard14.
 | insight | dense-spsa worstk | rank-32, worst-10% token reward, 60 iters | reward -2.60->-2.46; boundary norm 0.86; **treatment sweep delta 0.0pt** (70.7%==70.7%) | per-task: +1 hard12/15, -1 hard02/09; joint reward cancels across tasks |
 | insight | per-task worstk | rank-32 worst-k SPSA per task (hard05/09/11/14) | treatment 5-seed sweep: **+1.3pt** (70.7->72.0); hard09 1/5->4/5 | per-task gains 5-8 nats worst-token; heldout noise -1/-2 |
 | insight | hard09 focused | 12 fresh seeds, paired stock vs boundary | **stock 1/12 (8.3%) -> treatment 9/12 (75.0%)**; paired 9 False->True vs 1 True->False | first statistically meaningful effect (McNemar 9 vs 1) |
-| insight | noise floor + hard11 focused | same-seed stock rerun; hard11 12-seed paired | running | quantifies run-to-run noise under identical conditions |
+| insight | noise floor + hard11 focused | same-seed stock rerun; hard11 12-seed paired | ncmoe12 baseline reproduces EXACTLY (0 drift); hard11 focused running | v1 hard11 boundary negative; v2 shows 1/5->5/5 in sweep |
+| insight | per-task v2 (bug-fixed reward) | fenced gold + no-trailing-nl + parse_special fixes; 4 per-task rank-32 boundaries | **+12.0pt**: 66.7% -> 78.7%, every seed improved; hard09 0/5->5/5, hard11 1/5->5/5 | corrected-reward boundaries; hard05/hard14 still 0/5 |
+| insight | hard09 focused v2 | 12 seeds paired | **0/12 -> 12/12 (100%)**, paired 12 False->True | perfect flip |
 | insight | surrogate-spsa | reward surrogate (collect.py samples + surrogate.py fit) to estimate gradients locally on the Quadro | not yet run | built |
 | insight | jepa-reinforce | REINFORCE boundary predictor (jepa.py, GPU-aware) | sparse pass/fail reward is degenerate (zero gradient); dense-reward upgrade pending | built |
 | other | jepa-pretrain | BYOL encoder pretrain on task corpus (pure local) | converged (loss ~1e-6); collapses with 15 samples — demo only | runs on Quadro |
