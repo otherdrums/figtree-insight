@@ -136,10 +136,16 @@ follows directly from the graph-v2 measurement:
   idempotent; insights update only by newer `updated_at`; edges dedupe by
   (src, dst, type). The local promotion rule is unchanged: nothing becomes
   `active` just because a peer shipped it — utility accrues locally.
-- **Crosstalk discipline**: each site applies boundaries only in
-  apply→run→clear transactions against its own server (the global-cvec
-  race is documented in `server/patch/STATUS.md`); pooled vectors are
-  consumed as initialization/contrast input, not blindly applied.
+- **Crosstalk discipline — measured, not assumed**: the global-sum run
+  (`treatment-hard15-globalsum-norm`) showed crosstalk is NOT low: summing
+  the four boundaries and applying globally scored +9.3pt (vs +12.0 per-task)
+  but canceled hard11's own gain (5/5→1/5) and moved unrelated tasks both
+  ways (hard02 +3, hard12 +2, hard15 −2). Apply discipline is therefore a
+  correctness rule: each site applies boundaries only in apply→run→clear
+  transactions against its own server (the global-cvec race is documented in
+  `server/patch/STATUS.md`); pooled vectors are consumed as
+  initialization/contrast input, never as blind global injection. Records
+  remain the safe shared currency.
 
 ### 4) Learners (control host; all on the Quadro GPU where torch is involved)
 
