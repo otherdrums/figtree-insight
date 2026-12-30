@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from .client import InsightServerClient
-from .learn import chat_prompt_for
+from .learn import chat_prompt_for, gold_continuation
 from bench.runner import load_tasks
 
 
@@ -61,7 +61,12 @@ def main() -> None:
                     client.apply(vector=v, layer=layer)
                     try:
                         r = client.logprob(
-                            pairs=[{"prompt": prompt, "continuation": t.gold_solution}]
+                            pairs=[
+                                {
+                                    "prompt": prompt,
+                                    "continuation": gold_continuation(t),
+                                }
+                            ]
                         )
                     finally:
                         client.clear()

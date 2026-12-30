@@ -17,17 +17,25 @@ SYSTEM = (
 
 
 def chat_prompt_for(task) -> str:
-    """Approximate the server's chat-template rendering (ChatML family, as used by Qwen).
+    """Render the chat prompt prefix the model actually conditions on (ChatML family).
 
-    The benchmark sends [system, user] messages; generation starts right after the
-    assistant marker. Scoring the gold continuation from exactly this prefix makes the
-    dense reward align with what the model actually conditions on.
+    Empirically matched to this server's Qwen4 template:
+      - special-token markers (<|im_start|> etc.; the endpoint tokenizes with
+        parse_special=true),
+      - NO trailing newline after the assistant marker (a trailing "\n" makes the
+        model assign the correct first token ~30 nats less probability),
+      - generation starts right after "<|im_start|>assistant".
     """
     return (
         f"<|im_start|>system\n{SYSTEM}<|im_end|>\n"
         f"<|im_start|>user\n{task.prompt}<|im_end|>\n"
-        "<|im_start|>assistant\n"
+        "<|im_start|>assistant"
     )
+
+
+def gold_continuation(task) -> str:
+    """The assistant turn the model is trained/asked to produce: the fenced code block."""
+    return "```c\n" + task.gold_solution + "\n```"
 
 
 def reward_sparse(task, client, model, insight, layer, seed=0):
@@ -65,7 +73,7 @@ def reward_dense(task, client, model, insight, layer, shape="mean"):
     client.apply(vector=insight, layer=layer)
     try:
         r = client.logprob(
-            pairs=[{"prompt": chat_prompt_for(task), "continuation": task.gold_solution}]
+            pairs=[{"prompt": chat_prompt_for(task), "continuation": gold_continuation(task)}]
         )
         lp = r["logprobs"][0]
         per = lp.get("per_token") or []
