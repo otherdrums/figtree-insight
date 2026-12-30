@@ -126,23 +126,22 @@ ever updating model weights.
 
 ## Next sprint (in order)
 
-1. **Failure-record graph (from graph-v2 findings)**: static vector composition
-   transferred ~nothing (all v1 arms 0/5), and chaining parent vectors tied
-   stock even with contrast (0/12) while from-scratch contrast crossed
-   (comp02 0/12→3/12). What composes is NOT the vectors — it's the failure
-   records. Attach `failures` (recorded failing responses) to each insight
-   node; retrieval for an unseen task = related tasks' failure records;
-   contrastive delta trained against the RETRIEVED record. Test on comp01/03.
-2. **Context-conditional predictor** — the 2026 steering literature (SVF,
+1. **M2/M3 in flight**: balanced joint objective (`--task-weights`, fixes the
+   hard11-leg dilution measured in the M1 sweep: joint chain 1/5 vs own
+   boundary 5/5 on sweep seeds) and the fusion arm — comp02 multi-layer chain
+   with own-failure contrast, plus a parent-seeded variant (hard05@24,
+   hard14@36 as `--base`). Matched seeds (870000) for the comp02 protocol.
+2. **Known-task deployment stays per-task**: per-task boundaries = +12.0pt
+   with zero holdout moves; global/composed application disturbs ~2 holdout
+   tasks regardless of composition (hard15 −2, hard08 −1 in both the sum and
+   the joint chain). Chains are for one-artifact-many-tasks and composites.
+3. **Context-conditional predictor** — the 2026 steering literature (SVF,
    FineSteer) says static vectors misalign out of context; `jepa.py` is the
    scaffold. Dense-reward it (replace sparse REINFORCE with apply→logprob) and
    train on the Quadro. Candidate first conditional input: task n-gram hash.
-3. **Multi-layer chains** — second try at "chaining without cancelling":
-   place constituents at DIFFERENT layers (needs a small server apply
-   extension; flat-buffer machinery already supports it) instead of summing
-   at layer 24. Gate with the zero-effect identity test after rebuild.
 4. **hard05 / hard14 on hard15**: re-try with the contrastive recipe that
-   worked on comp02 (200 iters, worst-shape, --bad-dir = baseline events).
+   worked on comp02 (200 iters, worst-shape, --bad-dir = baseline events),
+   possibly multi-layer.
 5. **Reward surrogate on the Quadro** — `insight/collect.py` harvest (run when
    the inference box is idle), fit with `insight/surrogate.py`, point SPSA
    gradient estimates at it (recalibrate every K iters).

@@ -55,3 +55,14 @@ Superseded: the NCMOE=16-era baseline (70.7%) and all v1-boundary results — se
   FlashAttention kernel was compiled in (f16 K/V fallback → different numerics).
 - Any "+20pt"/"+26.7pt" deltas: multi-turn repair-loop differences, not residual insight.
 - "60% baseline" figures: thinking-mode bug artifact (missing `reasoning_effort=none`).
+
+## Composition & transfer verdicts (graph sprint, 2026-12-30)
+
+| arm | measurement | verdict |
+|---|---|---|
+| summed independent vectors (global) | +9.3pt but hard11 5/5→1/5, hard15 −2, hard02 +3, hard12 +2 | naive chaining cancels + crosstalks |
+| joint chain 24+36 (hard09+hard11) | focus: hard09 3/12→12/12, hard11 6/12→7/12; sweep: +8.0pt, hard09 5/5, hard11 leg diluted to 1/5 | no member drops below stock; weak leg dilutes — `--task-weights` fix (M2 running) |
+| cross-task vector transfer (lone arms) | all 0/5 on composites | no transfer |
+| cross-task failure-record contrast | 0/12, retrieved scored ABOVE gold (−0.84 gap) | records don't transfer as contrast targets |
+| own-failure contrast (scratch) | comp02 3/12, 2/12, 3/12 across draws; reward gap +1.1 | the reliable unseen-task recipe |
+| gold-only (200 iters) | 0/12 | positive channel alone doesn't cross |
