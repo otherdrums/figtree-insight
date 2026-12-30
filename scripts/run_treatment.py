@@ -27,7 +27,14 @@ def main() -> None:
     ap.add_argument("--tasks", required=True)
     ap.add_argument("--endpoint", required=True)
     ap.add_argument("--model", required=True)
-    ap.add_argument("--boundary", required=True, help="trained .npy boundary vector")
+    ap.add_argument(
+        "--boundary", default=None, help="trained .npy boundary vector (single global boundary)"
+    )
+    ap.add_argument(
+        "--boundaries",
+        default=None,
+        help="JSON file mapping task_id -> .npy boundary (per-task insight retrieval)",
+    )
     ap.add_argument("--stock-dir", required=True, help="stock 5-seed sweep dir (for the delta)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--tag", default="treatment")
@@ -39,52 +46,76 @@ def main() -> None:
     caps = client.capabilities()
     layer = caps.get("crystal_layer_default", 24)
     dim = caps.get("n_embd", 2048)
-    boundary = np.load(args.boundary).astype(np.float32)
-    assert boundary.shape == (dim,), f"boundary shape {boundary.shape} != ({dim},)"
+
+    boundaries: dict[str, np.ndarray] = {}
+    if args.boundary:
+        b = np.load(args.boundary).astype(np.float32)
+        assert b.shape == (dim,), f"boundary shape {b.shape} != ({dim},)"
+        boundaries["__global__"] = b
+        boundary_label = args.boundary
+    elif args.boundaries:
+        import json as _json
+
+        mapping = _json.loads(Path(args.boundaries).read_text())
+        for tid, path in mapping.items():
+            b = np.load(path).astype(np.float32)
+            assert b.shape == (dim,), f"boundary shape {b.shape} != ({dim},) for {tid}"
+            boundaries[tid] = b
+        boundary_label = args.boundaries
+    else:
+        raise SystemExit("--boundary or --boundaries required")
 
     tasks = load_tasks(args.tasks)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    client.apply(vector=boundary, layer=layer)
-    try:
-        per_seed: dict[int, float] = {}
-        per_task: dict[str, dict[int, bool]] = {}
-        for seed in seeds:
-            print(f"[treatment] seed={seed}", flush=True)
-            results = run_suite(
-                tasks,
-                endpoint=args.endpoint,
-                model=args.model,
-                mode="treatment",
-                max_turns=1,
-                temperature=0.2,
-                max_tokens=1536,
-                seed=seed,
-            )
-            write_reports(
-                results,
-                out / f"seed_{seed}",
-                run_meta={
-                    "tasks": args.tasks,
-                    "endpoint": args.endpoint,
-                    "model": args.model,
-                    "mode": "treatment",
-                    "max_turns": 1,
-                    "temperature": 0.2,
-                    "max_tokens": 1536,
-                    "seed": seed,
-                    "tag": args.tag,
-                    "boundary": args.boundary,
-                    "layer": layer,
-                    "boundary_norm": float(np.linalg.norm(boundary)),
-                },
-            )
-            per_seed[seed] = summarize_results(results)["pass_rate"]
-            for r in results:
-                per_task.setdefault(r.task_id, {})[seed] = r.success
-    finally:
-        client.clear()
+    per_seed: dict[int, float] = {}
+    per_task: dict[str, dict[int, bool]] = {}
+    for seed in seeds:
+        print(f"[treatment] seed={seed}", flush=True)
+        results = []
+        for t in tasks:
+            # per-task insight retrieval: apply this task's boundary, or none
+            b = boundaries.get(t.id) if "__global__" not in boundaries else boundaries["__global__"]
+            applied = b is not None
+            if applied:
+                client.apply(vector=b, layer=layer)
+            try:
+                r = run_task(
+                    t,
+                    endpoint=args.endpoint,
+                    model=args.model,
+                    mode="treatment",
+                    max_turns=1,
+                    temperature=0.2,
+                    max_tokens=1536,
+                    seed=seed,
+                )
+            finally:
+                if applied:
+                    client.clear()
+            results.append(r)
+        write_reports(
+            results,
+            out / f"seed_{seed}",
+            run_meta={
+                "tasks": args.tasks,
+                "endpoint": args.endpoint,
+                "model": args.model,
+                "mode": "treatment",
+                "max_turns": 1,
+                "temperature": 0.2,
+                "max_tokens": 1536,
+                "seed": seed,
+                "tag": args.tag,
+                "boundary": boundary_label,
+                "layer": layer,
+                "per_task_boundaries": sorted(k for k in boundaries if k != "__global__"),
+            },
+        )
+        per_seed[seed] = summarize_results(results)["pass_rate"]
+        for r in results:
+            per_task.setdefault(r.task_id, {})[seed] = r.success
 
     mean_pass = sum(per_seed.values()) / len(seeds)
     stock = json.loads((Path(args.stock_dir) / "aggregate.json").read_text())
@@ -94,7 +125,7 @@ def main() -> None:
     lines = [
         "# treatment vs stock",
         "",
-        f"- boundary: {args.boundary} (layer {layer}, norm {np.linalg.norm(boundary):.2f})",
+        f"- boundary: {boundary_label} (layer {layer})",
         f"- stock mean pass: **{stock_mean:.1f}%** | treatment mean pass: **{mean_pass:.1f}%** "
         f"| delta: **{mean_pass - stock_mean:+.1f}pt**",
         "",
@@ -110,9 +141,9 @@ def main() -> None:
     agg = {
         "seeds": seeds,
         "tag": args.tag,
-        "boundary": args.boundary,
+        "boundary": boundary_label,
         "layer": layer,
-        "boundary_norm": float(np.linalg.norm(boundary)),
+        "per_task_boundaries": sorted(k for k in boundaries if k != "__global__"),
         "per_seed_pass_rate": {str(s): per_seed[s] for s in seeds},
         "mean_pass_rate": mean_pass,
         "stock_mean_pass_rate": stock_mean,
