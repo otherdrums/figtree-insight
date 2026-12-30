@@ -84,6 +84,7 @@ def _chat_completion(endpoint: str, model: str, messages: list[dict[str, str]], 
         "temperature": temperature,
         "max_tokens": max_tokens,
         "stream": False,
+        "reasoning_effort": "none",
     }
     if insight_ids:
         payload["insight_ids"] = insight_ids
