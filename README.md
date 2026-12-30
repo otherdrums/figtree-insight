@@ -150,5 +150,6 @@ See `RESULTS.md` for the full tables. In one line:
 
 ## License
 
-MIT for original code in this repo (see `pyproject.toml`). Upstream components
-retain their own licenses — see `ATTRIBUTION.md`.
+**MIT-NC** (MIT License with Non-Commercial Restriction) for the original code
+in this repo — see `LICENSE` and `pyproject.toml`. Upstream components retain
+their own licenses — see `ATTRIBUTION.md`.

@@ -28,6 +28,14 @@ and the docs in the same change.
 
 ## Notes
 
+- **This repo's original code is MIT-NC** (MIT with a non-commercial
+  restriction, see `LICENSE`). Rationale: this is self-improvement research
+  (models improving their own task-solving via residual insights). In light of
+  the ongoing industry discussion of recursive self-improvement and frontier
+  labs' use of AI for AI R&D, the non-commercial clause keeps commercial
+  organizations from freely incorporating this work while leaving research,
+  education, and personal use unrestricted. (This is not an OSI-approved
+  license; it is MIT plus a use restriction.)
 - mathdb is AGPL-3.0-or-later. This repo contains original code and
   re-expressed patterns; no mathdb source files are copied. If mathdb code is
   imported directly later, that change must state the licensing implications
