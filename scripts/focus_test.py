@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Focused significance test for a single task: stock vs per-task boundary,
+more seeds, plus a same-seed stock re-run to measure the run-to-run noise floor.
+
+1. stock re-run (same 5 seeds as the original baseline sweep) -> noise floor
+2. hard09 (or any --task-id): N fresh seeds, stock vs boundary, per-seed pairing
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
+
+from bench.report import summarize_results
+from bench.runner import load_tasks, run_task
+from insight.client import InsightServerClient
+
+STOCK_SEEDS = [730608542, 710864062, 859516007, 242281076, 988695348]
+
+
+def run_one(t, endpoint, model, seed, client=None, boundary=None, layer=None):
+    applied = boundary is not None
+    if applied:
+        client.apply(vector=boundary, layer=layer)
+    try:
+        r = run_task(
+            t,
+            endpoint=endpoint,
+            model=model,
+            mode="treatment" if applied else "stock",
+            max_turns=1,
+            temperature=0.2,
+            max_tokens=1536,
+            seed=seed,
+        )
+    finally:
+        if applied:
+            client.clear()
+    return r.success
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tasks", required=True)
+    ap.add_argument("--endpoint", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--task-id", required=True)
+    ap.add_argument("--boundary", required=True)
+    ap.add_argument("--n-seeds", type=int, default=12)
+    ap.add_argument("--seed-base", type=int, default=900000)
+    ap.add_argument("--stock-dir", default="results/runs/baseline-hard15-t1-5seed")
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args()
+
+    client = InsightServerClient(args.endpoint)
+    caps = client.capabilities()
+    layer = caps.get("crystal_layer_default", 24)
+    dim = caps.get("n_embd", 2048)
+    boundary = np.load(args.boundary).astype(np.float32)
+    assert boundary.shape == (dim,)
+
+    task = next(t for t in load_tasks(args.tasks) if t.id == args.task_id)
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    # 1) noise floor: same-seed stock re-run, all tasks
+    print("== noise floor: same-seed stock re-run ==", flush=True)
+    tasks_all = load_tasks(args.tasks)
+    stock_orig = json.loads((Path(args.stock_dir) / "aggregate.json").read_text())
+    diffs = []
+    for seed in STOCK_SEEDS:
+        passes = sum(1 for t in tasks_all if run_one(t, args.endpoint, args.model, seed))
+        orig = round(stock_orig["per_seed_pass_rate"][str(seed)] * len(tasks_all) / 100)
+        diffs.append(passes - orig)
+        print(f"  seed {seed}: rerun {passes}/15 (orig {orig}) d={passes - orig:+d}", flush=True)
+    print(f"  noise floor (same-seed rerun, per-task-equivalent): {diffs}", flush=True)
+
+    # 2) focused stock vs treatment on the single task
+    print(f"== focused: {args.task_id}, {args.n_seeds} fresh seeds ==", flush=True)
+    rng = np.random.default_rng(args.seed_base)
+    seeds = [int(rng.integers(1, 10**9)) for _ in range(args.n_seeds)]
+    s_pass = t_pass = 0
+    paired = []
+    for s in seeds:
+        st = run_one(task, args.endpoint, args.model, s)
+        tr = run_one(
+            task, args.endpoint, args.model, s, client=client, boundary=boundary, layer=layer
+        )
+        s_pass += int(st)
+        t_pass += int(tr)
+        paired.append({"seed": s, "stock": st, "treatment": tr})
+    rec = {
+        "task_id": args.task_id,
+        "seeds": seeds,
+        "stock_passes": s_pass,
+        "treatment_passes": t_pass,
+        "stock_pct": round(100 * s_pass / len(seeds), 1),
+        "treatment_pct": round(100 * t_pass / len(seeds), 1),
+        "paired": paired,
+    }
+    (out / "focused.json").write_text(json.dumps(rec, indent=2) + "\n")
+    print(json.dumps(rec, indent=2))
+
+
+if __name__ == "__main__":
+    main()
