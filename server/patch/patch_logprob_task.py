@@ -136,7 +136,7 @@ assert aa in p
 p = p.replace(
     aa,
     """// figtree-insight: max logits rows the /insights/logprob task may request
-constexpr int32_t FIGTREE_LOGPROB_MAX_OUTPUTS = 512;
+constexpr int32_t FIGTREE_LOGPROB_MAX_OUTPUTS = 1024;
 
 static common_speculative_output_limits server_output_limits(const common_params & params) {""",
     1,
@@ -343,7 +343,7 @@ handler = """    this->post_insight_clear = [this](const server_http_req &) {
                     return res;
                 }
                 if ((int) ctok.size() > FIGTREE_LOGPROB_MAX_OUTPUTS - 32) {
-                    res->error(format_error_response("continuation too long (max 480 tokens)", ERROR_TYPE_INVALID_REQUEST));
+                    res->error(format_error_response("continuation too long (max 992 tokens)", ERROR_TYPE_INVALID_REQUEST));
                     return res;
                 }
                 server_task task = server_task(SERVER_TASK_TYPE_LOGPROB);

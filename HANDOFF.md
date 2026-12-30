@@ -86,7 +86,9 @@ ever updating model weights.
   silently dropped and the handler blocks forever; logits outputs are capped by
   `server_output_limits()` (n_parallel) — patch raises to 512
   (`FIGTREE_LOGPROB_MAX_OUTPUTS`) and flags logits ONLY at continuation positions.
-  Continuations capped at 480 tokens (hard15 gold max = 456, hard06_word_freq).
+  Continuations capped at 992 tokens (raised from 480 in the graph sprint:
+  `FIGTREE_LOGPROB_MAX_OUTPUTS` 512→1024; cap-only rebuild passed the
+  same-seed identity gate: per_task.csv rows bit-identical at seed 730608542).
 - **Boundary is global server state**: one active cvec per server context.
   Treat → apply, sweep, clear. (The bench client's `insight_ids` chat fields are
   bookkeeping only; steering comes from the applied boundary.)

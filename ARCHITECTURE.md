@@ -11,9 +11,12 @@
 │    stdin/stdout tests, failure modes         │            │  • /insights/capabilities                     │
 │  • events.jsonl + JSON/MD/CSV summaries      │            │  • /insights/register | apply | clear         │
 │                                              │            │  • /insights/logprob (teacher-forced reward)  │
-│ insight store (insight/store.py)             │  logprob   │  • control-vector injection h_L += v, layer 24 │
-│  • SQLite: insights, trajectories, turns,    │◀─ reward ──│    (llama_adapter_cvec; weights never change) │
-│    edges, metrics + tensors/ *.npy           │            └───────────────────────────────────────────────┘
+│ insight store (insight/store.py + graph.py)      │  logprob   │  • control-vector injection h_L += v, layer 24 │
+│  • SQLite: insights, trajectories, turns,        │◀─ reward ──│    (llama_adapter_cvec; weights never change) │
+│    edges, metrics + tensors/ *.npy               │            └───────────────────────────────────────────────┘
+│  • graph: compose_of edges, composite nodes,     │
+│    chained deltas, utility propagation           │
+│  • composition policies (sum/norm/gs/delta)      │
 │                                              │
 │ learners (all on the control host)           │
 │  • SPSA (insight/learn.py): gradient-free    │
@@ -51,7 +54,8 @@ All endpoints are additive; the stock chat/completion API is unchanged.
 - `POST /insights/logprob` `{pairs: [{prompt, continuation}, ...]}` →
   `{logprobs: [{index, logprob, n_scored, per_token}, ...]}`. Teacher-forced: decodes
   prompt+continuation in one pass, sums logsoftmax over the continuation tokens
-  under the **currently applied boundary**. Continuations are capped at 480 tokens.
+  under the **currently applied boundary**. Continuations are capped at 992 tokens
+  (raised from 480 in the graph sprint: composite-task golds exceeded 480).
 
 Verified behavior: zero boundary == baseline **bit-identical** (both apply-zero and clear);
 `" Paris"` scores ≈ −1.09 vs `" London"` ≈ −6.91 for prompt `"The capital of France is"`;
