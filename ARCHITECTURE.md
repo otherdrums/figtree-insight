@@ -112,6 +112,14 @@ same single-vector apply endpoint). The graph:
     applied sum (`learn.py --base`), i.e. the composite node is learned
     conditioned on its constituents, the way figtree shortcuts refine a
     parent context.
+  - `joint` (M1, **verified 2026-12-30**) — the composition that survives:
+    ONE boundary spanning several layers (`learn.py --layers 24,36`), trained
+    by a single SPSA objective over ALL member tasks at once. Trained as a
+    unit, layers cannot fight: hard09 3/12→**12/12** paired while hard11 held
+    its individual level (6/12→7/12) — vs the summed-independent-vectors
+    artifact which annihilated hard11 to 1/5. Server-side: one `vectors`-list
+    apply (`llama_adapter_cvec` over the layer span); zero-chain == cleared
+    bit-identically (gate applied at every rebuild).
 - The **no-cancellation question** is measured empirically per task:
   `pass(chain)` vs `max(pass(constituents alone))` — see
   `scripts/run_graph.py`, which runs each arm as a 5-seed sweep under
