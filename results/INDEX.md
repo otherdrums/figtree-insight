@@ -27,7 +27,8 @@ Training set (stable failures): hard05, hard09, hard11, hard14.
 
 | arm | technique | config | result | status |
 |---|---|---|---|---|
-| insight | dense-spsa boundary | 40 iters SPSA, lr 0.5 δ 1.0, train on hard05/09/11/14, gold-logprob reward | in progress | training |
+| insight | dense-spsa v1 | 40 iters SPSA, train on hard05/09/11/14, gold-logprob reward | INVALID (zero gradient) | apply handler passed bare vector - flat-buffer bug, fixed |
+| insight | dense-spsa v2 | same config, flat-buffer fix, `--log results/runs/dense-spsa-v2.jsonl` | in progress | training |
 | insight | surrogate-spsa | reward surrogate (collect.py samples + surrogate.py fit) to estimate gradients locally on the Quadro | not yet run | built |
 | insight | jepa-reinforce | REINFORCE boundary predictor (jepa.py, GPU-aware) | sparse pass/fail reward is degenerate (zero gradient); dense-reward upgrade pending | built |
 | other | jepa-pretrain | BYOL encoder pretrain on task corpus (pure local) | converged (loss ~1e-6); collapses with 15 samples — demo only | runs on Quadro |
