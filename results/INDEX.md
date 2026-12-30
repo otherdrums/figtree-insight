@@ -28,7 +28,10 @@ Training set (stable failures): hard05, hard09, hard11, hard14.
 | arm | technique | config | result | status |
 |---|---|---|---|---|
 | insight | dense-spsa v1 | 40 iters SPSA, train on hard05/09/11/14, gold-logprob reward | INVALID (zero gradient) | apply handler passed bare vector - flat-buffer bug, fixed |
-| insight | dense-spsa v2 | same config, flat-buffer fix, `--log results/runs/dense-spsa-v2.jsonl` | in progress | training |
+| insight | dense-spsa v2 | same config, flat-buffer fix | full-dim gradient too flat (norm 0.01) | superseded by worst-k |
+| insight | dense-spsa rank32 | rank-32, mean reward | aborted 12/60 - mean reward swamped by certain tokens | superseded by worst-k |
+| insight | dense-spsa worstk | rank-32, worst-10% token reward, 60 iters | reward -2.60->-2.46; boundary norm 0.86; **treatment sweep delta 0.0pt** (70.7%==70.7%) | per-task: +1 hard12/15, -1 hard02/09; joint reward cancels across tasks |
+| insight | per-task worstk | rank-32 worst-k SPSA per task (hard05/09/11/14) | training | diagnostic: hard09 +0.55, hard11 +0.43, hard14 +1.58, hard05 -0.05 worst-token logprob |
 | insight | surrogate-spsa | reward surrogate (collect.py samples + surrogate.py fit) to estimate gradients locally on the Quadro | not yet run | built |
 | insight | jepa-reinforce | REINFORCE boundary predictor (jepa.py, GPU-aware) | sparse pass/fail reward is degenerate (zero gradient); dense-reward upgrade pending | built |
 | other | jepa-pretrain | BYOL encoder pretrain on task corpus (pure local) | converged (loss ~1e-6); collapses with 15 samples — demo only | runs on Quadro |
