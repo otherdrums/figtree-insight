@@ -35,7 +35,7 @@ lives in the external boundary and the insight store.
 | Stock baseline (authoritative) | ✅ measured — 5-seed single-turn sweep on hard15: **mean 66.7%** (see `RESULTS.md`) |
 | Dense-reward SPSA training (`insight/learn.py --reward dense`) | ✅ works — rank-32 worst-token SPSA produced the boundaries used in the treatment result |
 | **Treatment-vs-stock 5-seed single-turn comparison** | ✅ **DONE — +12.0pt** (66.7% → 78.7%, every seed improved; hard09 0/12 → 12/12 focused) |
-| Insight graph (`insight/graph.py`): compose `sum`/`norm`/`gs`, chained deltas (`learn.py --base`), `compose_of` edges + utility propagation | 🔶 in flight — unseen composite tasks (`data/tasks/composite.jsonl`, stock 6.7%) are the testbed; arms running |
+| Insight graph (`insight/graph.py`): compose `sum`/`norm`/`gs`, chained deltas (`learn.py --base`), `compose_of` edges + utility propagation | ✅ integrated — v1 arms all 0/5; **contrastive reward crosses first cliff** (comp02 0/12→3/12, Paired); chaining parents tied stock; graph now records failure targets per insight |
 | JEPA predictor (`insight/jepa.py`, n-gram hash → small MLP → boundary) | 🧱 built — GPU training works (Quadro); REINFORCE still on the sparse reward, dense upgrade is the obvious next sprint |
 | Reward surrogate + collector (`insight/collect.py`, `insight/surrogate.py`) | 🧱 built — local gradient estimates so the inference box isn't hammered; not yet trained |
 | BYOL encoder pretrain (`insight/pretrain.py`) | ✅ runs on the Quadro GPU — but with 15 tasks the representation collapses (loss → ~1e-6); needs more data, demo only |

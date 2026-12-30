@@ -126,23 +126,26 @@ ever updating model weights.
 
 ## Next sprint (in order)
 
-1. **hard05 / hard14 still fail (0/5)** despite their boundaries improving
-   worst-token logprob. Ideas: longer SPSA (60→200 iters), `--reward-shape min`,
-   contrastive reward (raise gold-logprob vs the model's own failing output),
-   different crystal layer, or larger norm cap.
-2. **Store ↔ server integration**: boundaries currently live as `.npy` files and
-   a JSON map; wire the insight store (`insight/store.py` register/retrieve) to
-   `/insights/{register,apply?insight_id}` and per-task retrieval by similarity,
-   so outcomes update utility scores (`update_utility`) — the FigTree loop.
-3. **JEPA on the dense reward** — replace the REINFORCE sparse loop in
-   `insight/jepa.py` with apply→logprob scoring (reuse `learn.py`'s
-   `reward_dense`), then train on the Quadro GPU.
-4. **Reward surrogate on the Quadro** — `insight/collect.py` harvest (run when
+1. **Failure-record graph (from graph-v2 findings)**: static vector composition
+   transferred ~nothing (all v1 arms 0/5), and chaining parent vectors tied
+   stock even with contrast (0/12) while from-scratch contrast crossed
+   (comp02 0/12→3/12). What composes is NOT the vectors — it's the failure
+   records. Attach `failures` (recorded failing responses) to each insight
+   node; retrieval for an unseen task = related tasks' failure records;
+   contrastive delta trained against the RETRIEVED record. Test on comp01/03.
+2. **Context-conditional predictor** — the 2026 steering literature (SVF,
+   FineSteer) says static vectors misalign out of context; `jepa.py` is the
+   scaffold. Dense-reward it (replace sparse REINFORCE with apply→logprob) and
+   train on the Quadro. Candidate first conditional input: task n-gram hash.
+3. **Multi-layer chains** — second try at "chaining without cancelling":
+   place constituents at DIFFERENT layers (needs a small server apply
+   extension; flat-buffer machinery already supports it) instead of summing
+   at layer 24. Gate with the zero-effect identity test after rebuild.
+4. **hard05 / hard14 on hard15**: re-try with the contrastive recipe that
+   worked on comp02 (200 iters, worst-shape, --bad-dir = baseline events).
+5. **Reward surrogate on the Quadro** — `insight/collect.py` harvest (run when
    the inference box is idle), fit with `insight/surrogate.py`, point SPSA
    gradient estimates at it (recalibrate every K iters).
-5. **Ablations for the paper trail**: layer choice (12/24/32), rank (16/32/64),
-   `--reward-shape mean|worst|min` on one task (hard09) with paired significance
-   tests — each as its own technique row.
 6. Optional cross-check worth having: patched-no-insight vs stock at the
    benchmark level (should be bit-identical by construction; zero-cvec ==
    baseline already shown).
