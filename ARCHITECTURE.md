@@ -119,6 +119,28 @@ same single-vector apply endpoint). The graph:
 - Composite evaluation suite: `data/tasks/composite.jsonl` (chained-skill
   tasks unseen in any training run) + `data/graphs/composite-spec.json`.
 
+### 3.6) Insight pool / P2P exchange (implemented — `insight/pool.py`)
+
+For agent swarms: harvesting sites exchange negative knowledge through
+**mailboxes** of bundles (export/import/sync; `scripts/pool_cli.py`). Design
+follows directly from the graph-v2 measurement:
+
+- **Currency = failure records first.** Records of what failed (with
+  failure_mode, seed, provenance) compose across tasks — contrastive deltas
+  trained against a retrieved record were the only mechanism that crossed a
+  composite cliff. Vectors alone transfer ~zero (chained-vs-scratch H2H:
+  0/12 vs 2/12 on matched seeds). Bundles therefore ship
+  `failures.jsonl` + `insights.jsonl` (vectors attached) + `edges.jsonl`.
+- **Provenance and trust**: every record carries `site_id`, `source`, `seed`;
+  import is content-addressed (failure ids = crc32 of task|response) and
+  idempotent; insights update only by newer `updated_at`; edges dedupe by
+  (src, dst, type). The local promotion rule is unchanged: nothing becomes
+  `active` just because a peer shipped it — utility accrues locally.
+- **Crosstalk discipline**: each site applies boundaries only in
+  apply→run→clear transactions against its own server (the global-cvec
+  race is documented in `server/patch/STATUS.md`); pooled vectors are
+  consumed as initialization/contrast input, not blindly applied.
+
 ### 4) Learners (control host; all on the Quadro GPU where torch is involved)
 
 - **SPSA** (`insight/learn.py`): gradient-free two-point estimation on the dense
