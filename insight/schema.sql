@@ -94,3 +94,16 @@ CREATE TABLE IF NOT EXISTS metrics (
 );
 
 CREATE INDEX IF NOT EXISTS idx_metrics_run ON metrics(run_id, name);
+
+CREATE TABLE IF NOT EXISTS failures (
+  failure_id TEXT PRIMARY KEY,                  -- crc32 of task_id|response_text
+  task_id TEXT NOT NULL,
+  response_text TEXT NOT NULL,
+  failure_mode TEXT,
+  source TEXT NOT NULL DEFAULT 'baseline',      -- baseline|treatment|distill|pool
+  site_id TEXT NOT NULL DEFAULT 'local',
+  seed INTEGER,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_failures_task ON failures(task_id);

@@ -94,44 +94,44 @@ def reward_dense(task, client, model, insight, layer, shape="mean"):
         client.clear()
 
 
-def contrast_for(task, bad_continuations, shape):
-    """Contrastive reward fn: shaped gold logprob minus shaped logprob of the
-    model's OWN failing response for the same prompt (recorded from a stock
-    run). Pushes the boundary to suppress the failure it actually produces,
-    instead of only pulling toward the gold - figtree-delta-style refinement."""
+def contrast_for(task, bad_continuations, shape, max_bad=2):
+    """Contrastive reward fn: shaped gold logprob minus the mean shaped logprob
+    of recorded FAILING responses (the model's own from a stock run, or retrieved
+    from related tasks in the graph). Pushing gold up while suppressing the
+    records - figtree-delta refinement applied to failure records."""
 
     def fn(t, client, model, insight, layer):
-        bad = bad_continuations.get(t.id)
-        if bad is None:
+        bads = (bad_continuations.get(t.id) or [])[:max_bad]
+        if not bads:
             return reward_dense(t, client, model, insight, layer, shape=shape)
         client.apply(vector=insight, layer=layer)
         try:
-            r = client.logprob(
-                pairs=[
-                    {"prompt": chat_prompt_for(t), "continuation": gold_continuation(t)},
-                    {"prompt": chat_prompt_for(t), "continuation": bad},
-                ]
-            )
+            pairs = [{"prompt": chat_prompt_for(t), "continuation": gold_continuation(t)}]
+            pairs += [{"prompt": chat_prompt_for(t), "continuation": b} for b in bads]
+            r = client.logprob(pairs=pairs)
             g = _shape(r["logprobs"][0].get("per_token") or [], shape)
-            b = _shape(r["logprobs"][1].get("per_token") or [], shape)
-            return g - b
+            bs = [_shape(lp.get("per_token") or [], shape) for lp in r["logprobs"][1:]]
+            return g - float(np.mean(bs))
         finally:
             client.clear()
 
     return fn
 
 
-def extract_bad_continuations(bad_dir, train_ids, bad_seeds):
-    """task_id -> the first failing raw response_text found in a stock run's events."""
+def extract_bad_continuations(bad_dir, train_ids, bad_seeds, max_per_task=3):
+    """task_id -> list of distinct failing raw response_texts found in a stock run's events."""
     import glob
 
-    bad: dict[str, str] = {}
+    bad: dict[str, list[str]] = {}
     for seed in bad_seeds:
         for path in glob.glob(f"{bad_dir}/seed_{seed}/events.jsonl"):
             for line in open(path):
-                ev = json.loads(line)
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
                 tid = ev.get("task_id")
-                if tid not in train_ids or tid in bad:
+                if tid not in train_ids:
                     continue
                 if ev.get("failure_mode") in (
                     "compile_error",
@@ -141,7 +141,22 @@ def extract_bad_continuations(bad_dir, train_ids, bad_seeds):
                 ):
                     resp = (ev.get("turns") or [{}])[-1].get("response_text") or ""
                     if resp.strip():
-                        bad[tid] = resp
+                        lst = bad.setdefault(tid, [])
+                        if resp not in lst and len(lst) < max_per_task:
+                            lst.append(resp)
+    return bad
+
+
+def load_bad_file(path, bad: dict[str, list[str]], max_per_task=3):
+    """Merge a JSONL of {"task_id", "continuation"} rows (graph-retrieved records)."""
+    for line in open(path):
+        row = json.loads(line)
+        tid, cont = row["task_id"], row["continuation"]
+        if not cont.strip():
+            continue
+        lst = bad.setdefault(tid, [])
+        if cont not in lst and len(lst) < max_per_task:
+            lst.append(cont)
     return bad
 
 
@@ -176,6 +191,12 @@ def main() -> None:
         default=None,
         help="stock run dir (seed_*/events.jsonl) whose failing responses become "
         "contrast targets: reward = shaped(gold) - shaped(model's own fail)",
+    )
+    ap.add_argument(
+        "--bad-file",
+        default=None,
+        help='JSONL of {"task_id", "continuation"} rows: additional contrast targets, '
+        "e.g. failure records retrieved from the shared insight pool",
     )
     ap.add_argument(
         "--bad-seeds",
@@ -232,11 +253,15 @@ def main() -> None:
     reward_fn = (
         reward_sparse if args.reward == "sparse" else partial(reward_dense, shape=args.reward_shape)
     )
-    if args.reward == "dense" and args.bad_dir:
-        bad_cont = extract_bad_continuations(
-            args.bad_dir, train_ids, [s.strip() for s in args.bad_seeds.split(",") if s.strip()]
-        )
-        print(json.dumps({"contrast_targets": sorted(bad_cont)}))
+    if args.reward == "dense" and (args.bad_dir or args.bad_file):
+        bad_cont: dict[str, list[str]] = {}
+        if args.bad_dir:
+            bad_cont = extract_bad_continuations(
+                args.bad_dir, train_ids, [s.strip() for s in args.bad_seeds.split(",") if s.strip()]
+            )
+        if args.bad_file:
+            load_bad_file(args.bad_file, bad_cont)
+        print(json.dumps({"contrast_targets": {k: len(v) for k, v in sorted(bad_cont.items())}}))
         reward_fn = contrast_for(None, bad_cont, args.reward_shape)
 
     rng = np.random.default_rng(args.seed)

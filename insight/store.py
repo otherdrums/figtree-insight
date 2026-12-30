@@ -389,6 +389,51 @@ class InsightStore:
             rows = conn.execute(q, args).fetchall()
         return [dict(r) for r in rows]
 
+    # --- failures (the pool's negative-knowledge currency) ---
+    def add_failure(
+        self,
+        *,
+        task_id: str,
+        response_text: str,
+        failure_mode: str | None = None,
+        source: str = "baseline",
+        site_id: str = "local",
+        seed: int | None = None,
+    ) -> str:
+        import zlib
+
+        fid = (
+            f"fail_{zlib.crc32((task_id + '|' + response_text).encode()).to_bytes(4, 'big').hex()}"
+        )
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO failures
+                (failure_id, task_id, response_text, failure_mode, source, site_id, seed, created_at)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (fid, task_id, response_text, failure_mode, source, site_id, seed, _now()),
+            )
+        return fid
+
+    def failures_for(self, task_id: str, *, limit: int = 0) -> list[dict[str, Any]]:
+        q = "SELECT * FROM failures WHERE task_id=? ORDER BY created_at"
+        args: list[Any] = [task_id]
+        if limit:
+            q += " LIMIT ?"
+            args.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(q, args).fetchall()
+        return [dict(r) for r in rows]
+
+    def failure_count(self, task_id: str | None = None) -> int:
+        q = (
+            "SELECT COUNT(*) FROM failures"
+            if task_id is None
+            else "SELECT COUNT(*) FROM failures WHERE task_id=?"
+        )
+        with self._connect() as conn:
+            row = conn.execute(q, () if task_id is None else (task_id,)).fetchone()
+        return int(row[0])
+
     # --- metrics ---
     def log_metric(
         self,
