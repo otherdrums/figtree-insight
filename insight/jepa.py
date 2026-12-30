@@ -12,7 +12,9 @@ from .client import InsightServerClient
 from bench.runner import load_tasks, run_task
 
 
-def _ngram_features(text: str, n_feats: int = 8192) -> torch.Tensor:
+def _ngram_features(
+    text: str, n_feats: int = 8192, device: torch.device | None = None
+) -> torch.Tensor:
     """Deterministic character n-gram hashing -> sparse feature vector."""
     x = np.zeros(n_feats, dtype=np.float32)
     t = text.lower()
@@ -21,7 +23,8 @@ def _ngram_features(text: str, n_feats: int = 8192) -> torch.Tensor:
             h = hash(t[i : i + n]) & 0x7FFFFFFF
             x[h % n_feats] += 1.0
     norm = np.linalg.norm(x) + 1e-9
-    return torch.from_numpy(x / norm).float()
+    out = torch.from_numpy(x / norm).float()
+    return out.to(device) if device is not None else out
 
 
 class JEPA(nn.Module):
@@ -49,8 +52,9 @@ class JEPA(nn.Module):
 
     @torch.no_grad()
     def boundary(self, text: str) -> np.ndarray:
-        feat = _ngram_features(text).unsqueeze(0)
-        return self(feat).squeeze(0).numpy()
+        device = next(self.parameters()).device
+        feat = _ngram_features(text).unsqueeze(0).to(device)
+        return self(feat).squeeze(0).cpu().numpy()
 
 
 def reward_on(task, client, model, boundary, layer):
@@ -85,11 +89,20 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=0.3)
     ap.add_argument("--sigma", type=float, default=2.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--device", default="auto", help="auto (cuda if available) | cpu | cuda")
     ap.add_argument("--out", default="jepa.pt")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
+
+    device = torch.device(
+        "cuda"
+        if args.device == "cuda" or (args.device == "auto" and torch.cuda.is_available())
+        else "cpu"
+    )
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(args.seed)
 
     client = InsightServerClient(args.endpoint)
     model = args.model
@@ -106,20 +119,21 @@ def main() -> None:
             {
                 "layer": layer,
                 "dim": dim,
+                "device": str(device),
                 "train": [t.id for t in train],
                 "heldout": [t.id for t in heldout],
             }
         )
     )
 
-    jepa = JEPA(out=dim)
+    jepa = JEPA(out=dim).to(device)
     opt = torch.optim.Adam(jepa.parameters(), lr=args.lr)
 
     baseline = 0.0
     for epoch in range(args.epochs):
         sigma = args.sigma * (0.6**epoch)
         for t in train:
-            feat = _ngram_features(t.prompt).unsqueeze(0)
+            feat = _ngram_features(t.prompt).unsqueeze(0).to(device)
             mu = jepa(feat)  # [1, dim]
             rewards = []
             grads = []
