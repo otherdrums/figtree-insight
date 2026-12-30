@@ -169,16 +169,19 @@ def load_bad_file(path, bad: dict[str, list[str]], max_per_task=3):
     return bad
 
 
-def evaluate(tasks, client, model, insight, layers, reward_fn):
-    """Mean reward over tasks; for the sparse fn also returns pass count."""
+def evaluate(tasks, client, model, insight, layers, reward_fn, weights=None):
+    """Mean (optionally weighted) reward over tasks; for the sparse fn also returns pass count."""
     rewards = []
+    ws = []
     passed = 0
     for t in tasks:
         rw = reward_fn(t, client, model, insight, layers)
         rewards.append(rw)
+        ws.append(weights.get(t.id, 1.0) if weights else 1.0)
         if reward_fn is reward_sparse and rw >= 1.0:
             passed += 1
-    return float(np.mean(rewards)), passed, len(tasks)
+    total = float(sum(ws)) or 1.0
+    return float(np.sum([r * w for r, w in zip(rewards, ws)]) / total), passed, len(tasks)
 
 
 def main() -> None:
@@ -236,6 +239,12 @@ def main() -> None:
         "applied ALWAYS during training; SPSA then learns a residual delta on top "
         "of the base composition (figtree chained-refinement node).",
     )
+    ap.add_argument(
+        "--task-weights",
+        default=None,
+        help="comma list id:weight (e.g. hard11_lru2:3) to balance members of a "
+        "joint multi-task objective so one task's gradient doesn't drown the rest",
+    )
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--norm-cap", type=float, default=8.0)
     ap.add_argument("--tag", default="", help="Technique label for experiment tracking")
@@ -271,7 +280,16 @@ def main() -> None:
     train_ids = {x.strip() for x in args.train_ids.split(",") if x.strip()}
     train = [t for t in tasks if t.id in train_ids]
     heldout = [t for t in tasks if t.id not in train_ids]
-    print(f"train={[t.id for t in train]} heldout={[t.id for t in heldout]}")
+    task_weights: dict[str, float] = {}
+    if args.task_weights:
+        for spec in args.task_weights.split(","):
+            spec = spec.strip()
+            if ":" in spec:
+                tid, w = spec.split(":", 1)
+                task_weights[tid.strip()] = float(w)
+    print(
+        f"train={[t.id for t in train]} heldout={[t.id for t in heldout]} weights={task_weights or 'uniform'}"
+    )
 
     reward_fn = (
         reward_sparse if args.reward == "sparse" else partial(reward_dense, shape=args.reward_shape)
@@ -369,8 +387,12 @@ def main() -> None:
     for it in range(args.iterations):
         d = rng.standard_normal(pert_dim).astype(np.float32)
         d /= np.linalg.norm(d) + 1e-9
-        rp = evaluate(train, client, model, make_insight(w + args.delta * d), layers, reward_fn)[0]
-        rm = evaluate(train, client, model, make_insight(w - args.delta * d), layers, reward_fn)[0]
+        rp = evaluate(
+            train, client, model, make_insight(w + args.delta * d), layers, reward_fn, task_weights
+        )[0]
+        rm = evaluate(
+            train, client, model, make_insight(w - args.delta * d), layers, reward_fn, task_weights
+        )[0]
         grad = (rp - rm) / (2 * args.delta) * d
         w = w + args.lr * grad
         w = w.astype(np.float32)
@@ -378,7 +400,7 @@ def main() -> None:
         if n > args.norm_cap:
             w *= args.norm_cap / n
         insight = make_insight(w)
-        r_cur = evaluate(train, client, model, insight, layers, reward_fn)[0]
+        r_cur = evaluate(train, client, model, insight, layers, reward_fn, task_weights)[0]
         if r_cur > best[1]:
             best = (insight.copy(), r_cur)
         rec = {
@@ -417,9 +439,9 @@ def main() -> None:
     )
 
     if args.checkpoint_pass:
-        pr = evaluate(train, client, model, insight, layers, reward_sparse)
+        pr = evaluate(train, client, model, insight, layers, reward_sparse, task_weights)
         print(json.dumps({"train_pass_one_turn": f"{pr[1]}/{pr[2]}"}))
-        hr = evaluate(heldout, client, model, insight, layers, reward_sparse)
+        hr = evaluate(heldout, client, model, insight, layers, reward_sparse, task_weights)
         print(json.dumps({"heldout_pass_one_turn": f"{hr[1]}/{hr[2]}"}))
 
 
