@@ -39,6 +39,11 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--tag", default="treatment")
     ap.add_argument("--seeds", default=",".join(map(str, SEEDS)))
+    ap.add_argument(
+        "--layers",
+        default=None,
+        help="comma list: multi-layer chain apply (global --boundary only)",
+    )
     args = ap.parse_args()
 
     seeds = [int(s) for s in args.seeds.split(",")]
@@ -46,11 +51,13 @@ def main() -> None:
     caps = client.capabilities()
     layer = caps.get("crystal_layer_default", 24)
     dim = caps.get("n_embd", 2048)
+    layers = [int(x) for x in args.layers.split(",")] if args.layers else None
 
     boundaries: dict[str, np.ndarray] = {}
     if args.boundary:
         b = np.load(args.boundary).astype(np.float32)
-        assert b.shape == (dim,), f"boundary shape {b.shape} != ({dim},)"
+        expected = (dim * len(layers),) if (layers and len(layers) > 1) else (dim,)
+        assert b.shape == expected, f"boundary shape {b.shape} != {expected}"
         boundaries["__global__"] = b
         boundary_label = args.boundary
     elif args.boundaries:
@@ -79,7 +86,10 @@ def main() -> None:
             b = boundaries.get(t.id) if "__global__" not in boundaries else boundaries["__global__"]
             applied = b is not None
             if applied:
-                client.apply(vector=b, layer=layer)
+                if layers and len(layers) > 1:
+                    client.apply_chain(b, layers)
+                else:
+                    client.apply(vector=b, layer=layer)
             try:
                 r = run_task(
                     t,
