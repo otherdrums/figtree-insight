@@ -91,6 +91,7 @@ def main() -> None:
     ap.add_argument("--iterations", type=int, default=30)
     ap.add_argument("--lr", type=float, default=0.5)
     ap.add_argument("--delta", type=float, default=1.0)
+    ap.add_argument("--rank", type=int, default=0, help="SPSA subspace rank (0 = full dim)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--norm-cap", type=float, default=8.0)
     ap.add_argument("--tag", default="", help="Technique label for experiment tracking")
@@ -125,20 +126,42 @@ def main() -> None:
     reward_fn = reward_sparse if args.reward == "sparse" else reward_dense
 
     rng = np.random.default_rng(args.seed)
-    insight = np.zeros(dim, dtype=np.float32)
+
+    # optional low-rank subspace: optimize w in R^rank, boundary = B @ w.
+    # In 2048 dims a random SPSA direction captures only ~1/sqrt(2048) of the
+    # true gradient; in a rank-k subspace that improves to ~1/sqrt(k).
+    if args.rank and args.rank > 0:
+        B = rng.standard_normal((dim, args.rank)).astype(np.float32)
+        B /= np.linalg.norm(B, axis=0, keepdims=True) + 1e-9
+        w = np.zeros(args.rank, dtype=np.float32)
+
+        def make_insight(wv: np.ndarray) -> np.ndarray:
+            return (B @ wv).astype(np.float32)
+
+        pert_dim = args.rank
+    else:
+        w = np.zeros(dim, dtype=np.float32)
+
+        def make_insight(wv: np.ndarray) -> np.ndarray:
+            return wv.astype(np.float32)
+
+        pert_dim = dim
+
+    insight = make_insight(w)
 
     best = (insight.copy(), -float("inf"))
     for it in range(args.iterations):
-        d = rng.standard_normal(dim).astype(np.float32)
+        d = rng.standard_normal(pert_dim).astype(np.float32)
         d /= np.linalg.norm(d) + 1e-9
-        rp = evaluate(train, client, model, insight + args.delta * d, layer, reward_fn)[0]
-        rm = evaluate(train, client, model, insight - args.delta * d, layer, reward_fn)[0]
+        rp = evaluate(train, client, model, make_insight(w + args.delta * d), layer, reward_fn)[0]
+        rm = evaluate(train, client, model, make_insight(w - args.delta * d), layer, reward_fn)[0]
         grad = (rp - rm) / (2 * args.delta) * d
-        insight = insight + args.lr * grad
-        insight = insight.astype(np.float32)
-        n = np.linalg.norm(insight)
+        w = w + args.lr * grad
+        w = w.astype(np.float32)
+        n = np.linalg.norm(w)
         if n > args.norm_cap:
-            insight *= args.norm_cap / n
+            w *= args.norm_cap / n
+        insight = make_insight(w)
         r_cur = evaluate(train, client, model, insight, layer, reward_fn)[0]
         if r_cur > best[1]:
             best = (insight.copy(), r_cur)
@@ -149,6 +172,7 @@ def main() -> None:
             "r_cur": round(r_cur, 4),
             "best": round(best[1], 4),
             "norm": round(float(np.linalg.norm(insight)), 2),
+            "rank": args.rank,
             "tag": args.tag,
         }
         print(json.dumps(rec))
