@@ -64,3 +64,22 @@ correct zeroed flat buffer with the vector placed at the target layer.
 - Files touched: `tools/server/{server-task.h,server-task.cpp,server-context.h,
   server-context.cpp,server.cpp}`. Applied by `patch_logprob_task.py` on top of the
   cvec overlay.
+
+## Update: logprob endpoint working (v2) + FA kernel
+- **FA kernel:** `GGML_CUDA_FA_QUANTS` reconfigured to include `q8_0-q5_0` (launcher uses
+  `-ctk q8_0 -ctv q5_0`). No more f16 K/V fallback warning. Numerics changed -> baselines redone.
+- **`/insights/logprob` verified working.** Two failure classes were found and fixed:
+  1. Missing `case SERVER_TASK_TYPE_LOGPROB:` in `process_single_task()` (server-context.cpp)
+     -> the task was silently dropped and the handler blocked forever in `wait_for_all`.
+  2. `GGML_ASSERT(n_outputs_max <= cparams.n_outputs_max)` crash: chat servers cap logits
+     outputs at `n_parallel` (3) via `server_output_limits()`; the task requests one row per
+     scored token. Fixed by bumping `result.total` to `FIGTREE_LOGPROB_MAX_OUTPUTS = 512`
+     (~310 MB worst-case logits reserve; measured VRAM headroom ~1.85 GB, OK) and by
+     flagging logits ONLY at continuation positions (`batch.set_output()` in the
+     prompt-done block, mirroring the decision `label_pos` pattern) instead of every token.
+- LOGPROB does NOT set `need_embd()` (that would flag every token and pull embeddings).
+- Handler guards: continuation must tokenize to 1..480 tokens. Measured max gold
+  continuation on hard15 = 456 tokens (hard06_word_freq).
+- Canonical patches: `server/patch/insight-v2.diff` (full tree diff),
+  `patch_cvec.py` + `patch_logprob_task.py` (reproducible application scripts),
+  `server-insight.h` (registry header).

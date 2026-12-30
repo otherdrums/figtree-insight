@@ -1,0 +1,406 @@
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 89f884e..c87caa2 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -2,6 +2,7 @@
+ #include <atomic>
+ #include <thread>
+ #include "base64.hpp"
++#include "server-insight.h"
+ #include "server-chat.h"
+ #include "server-common.h"
+ #include "server-decision.h"
+@@ -46,6 +47,9 @@
+ 
+ constexpr int HTTP_POLLING_SECONDS = 1;
+ 
++// figtree-insight: max logits rows the /insights/logprob task may request
++constexpr int32_t FIGTREE_LOGPROB_MAX_OUTPUTS = 512;
++
+ static common_speculative_output_limits server_output_limits(const common_params & params) {
+     if (!params.mmproj.path.empty()) {
+         const auto mcaps = mtmd_get_cap_from_file(params.mmproj.path.c_str());
+@@ -65,6 +69,11 @@ static common_speculative_output_limits server_output_limits(const common_params
+ 
+     result.total   = std::max<int32_t>(1, result.total);
+     result.per_seq = std::max<int32_t>(1, result.per_seq);
++
++    // figtree-insight: /insights/logprob scores a teacher-forced continuation,
++    // requesting one logits row per scored token (like embedding mode, but capped).
++    result.total = std::max<int32_t>(result.total, FIGTREE_LOGPROB_MAX_OUTPUTS);
++
+     return result;
+ }
+ 
+@@ -1034,6 +1043,7 @@ static bool add_mtmd_chunk(const server_slot & slot, const mtmd_input_chunk * ch
+ 
+ struct server_context_impl {
+     friend struct server_context;
++    friend struct server_routes;
+ 
+ public:
+     // only use these pointers outside of this class:
+@@ -2455,6 +2465,57 @@ private:
+         queue_results.send(std::move(res));
+     }
+ 
++    void send_logprob(const server_slot & slot, const common_batch & batch) {
++        auto res = std::make_unique<server_task_result_logprob>();
++        res->id       = slot.task->id;
++        res->index    = slot.task->index;
++        res->n_tokens = slot.task->n_tokens();
++
++        const int n_prefix = slot.task->logprob_n_prefix;
++        const int n_total  = slot.task->n_tokens();
++        const int n_cont   = n_total - n_prefix;
++
++        if (n_prefix < 0 || n_cont <= 0) {
++            queue_results.send(std::move(res));
++            return;
++        }
++
++        const int n_vocab = llama_vocab_n_tokens(vocab);
++        const llama_tokens & task_tokens = slot.task->tokens.get_tokens();
++
++        double total = 0.0;
++        int n_scored = 0;
++        for (int i = 0; i < batch.size(); ++i) {
++            const auto & t = batch.tokens[i];
++            if (!t.output || t.seq_id != slot.id) {
++                continue;
++            }
++            const llama_pos pos = t.pos[0];
++            if (pos < n_prefix - 1 || pos > n_total - 2) {
++                continue;
++            }
++            const float * logits = llama_get_logits_ith(slot.ctx_tgt, i);
++            if (logits == nullptr) {
++                continue;
++            }
++            const int target = task_tokens[pos + 1];
++
++            float maxl = logits[0];
++            for (int v = 1; v < n_vocab; v++) {
++                if (logits[v] > maxl) maxl = logits[v];
++            }
++            double sum = 0.0;
++            for (int v = 0; v < n_vocab; v++) {
++                sum += (double) expf((float) (logits[v] - maxl));
++            }
++            total += (double) (logits[target] - maxl) - std::log(sum);
++            n_scored++;
++        }
++        res->logprob  = total;
++        res->n_scored = n_scored;
++        queue_results.send(std::move(res));
++    }
++
+     void send_decision(const server_slot & slot, const common_batch & batch, int32_t i_batch) {
+         auto res = std::make_unique<server_task_result_decision>();
+         res->id       = slot.task->id;
+@@ -2954,6 +3015,7 @@ private:
+             case SERVER_TASK_TYPE_TRANSCRIBE_RT:
+             case SERVER_TASK_TYPE_REALTIME:
+             case SERVER_TASK_TYPE_EMBEDDING:
++            case SERVER_TASK_TYPE_LOGPROB:
+             case SERVER_TASK_TYPE_RERANK:
+             case SERVER_TASK_TYPE_TTS:
+             case SERVER_TASK_TYPE_DECISION:
+@@ -4496,6 +4558,20 @@ private:
+                             batch.set_output(batch.size() - slot.task->n_tokens() + pos, true);
+                         }
+ 
++                        // figtree-insight: logits only for the continuation positions
++                        if (slot.task->type == SERVER_TASK_TYPE_LOGPROB) {
++                            const int n_prefix = slot.task->logprob_n_prefix;
++                            const int n_total  = slot.task->n_tokens();
++                            if (n_prefix >= 1) {
++                                for (int pos = n_prefix - 1; pos <= n_total - 2; pos++) {
++                                    const int idx = batch.size() - slot.task->n_tokens() + pos;
++                                    if (idx >= 0 && idx < batch.size()) {
++                                        batch.set_output(idx, true);
++                                    }
++                                }
++                            }
++                        }
++
+                         slot.stats.n_gen = 0;
+                         slot.i_batch     = batch.size() - 1;
+ 
+@@ -4792,6 +4868,12 @@ private:
+                     slot.i_batch = -1;
+                     return;
+                 }
++                if (slot.task->type == SERVER_TASK_TYPE_LOGPROB) {
++                    send_logprob(slot, batch.view);
++                    slot.release();
++                    slot.i_batch = -1;
++                    return;
++                }
+ 
+                 if (slot.task->type == SERVER_TASK_TYPE_DECISION) {
+                     send_decision(slot, batch.view, slot.i_batch - off);
+@@ -6634,6 +6716,154 @@ void server_routes::init_routes() {
+         res->ok(result->to_json());
+         return res;
+     };
++
++    this->get_insight_capabilities = [this](const server_http_req &) {
++        auto res = create_response();
++        const int n_layer = llama_model_n_layer(this->ctx_server.model_tgt);
++        const int crystal = (int) (0.6 * n_layer + 0.5);
++        res->ok(json{
++            {"ok", true},
++            {"patch", "figtree-insight-v1"},
++            {"supports", json::array({"register", "apply", "clear", "logprob"})},
++            {"n_layer", n_layer},
++            {"n_embd", llama_model_n_embd_inp(this->ctx_server.model_tgt)},
++            {"crystal_layer_default", crystal},
++            {"insights_registered", (int) global_insight_registry().size()}
++        });
++        return res;
++    };
++
++    this->post_insight_register = [this](const server_http_req & req) {
++        auto res = create_response();
++        try {
++            const json body = json::parse(req.body);
++            insight_record r;
++            r.id = body.at("insight_id").get<std::string>();
++            r.layer = body.value("layer", -1);
++            if (body.contains("vector_b64")) {
++                std::string decoded = base64::decode(body.at("vector_b64").get<std::string>());
++                if (decoded.size() % sizeof(float) != 0) throw std::runtime_error("bad vector size");
++                r.vec.resize(decoded.size() / sizeof(float));
++                std::memcpy(r.vec.data(), decoded.data(), decoded.size());
++                double s = 0; for (float x : r.vec) s += (double)x*x; r.norm = (float)std::sqrt(s);
++            } else if (body.contains("vector")) {
++                r.vec = body.at("vector").get<std::vector<float>>();
++            }
++            if (r.vec.empty()) throw std::runtime_error("no vector provided");
++            const int dim = (int) r.vec.size();
++            const std::string id = r.id;
++            global_insight_registry().upsert(std::move(r));
++            res->ok(json{{"ok", true}, {"insight_id", id}, {"dim", dim}});
++        } catch (const std::exception & e) {
++            res->error(format_error_response(e.what(), ERROR_TYPE_INVALID_REQUEST));
++        }
++        return res;
++    };
++
++    this->post_insight_apply = [this](const server_http_req & req) {
++        auto res = create_response();
++        try {
++            const json body = json::parse(req.body);
++            std::vector<float> vec;
++            int layer = -1;
++            if (body.contains("insight_id")) {
++                insight_record r;
++                if (!global_insight_registry().get(body.at("insight_id").get<std::string>(), r)) {
++                    throw std::runtime_error("unknown insight_id");
++                }
++                vec = r.vec;
++                layer = body.value("layer", r.layer);
++            } else if (body.contains("vector_b64")) {
++                std::string decoded = base64::decode(body.at("vector_b64").get<std::string>());
++                const float * sp = reinterpret_cast<const float *>(decoded.data());
++                vec.assign(sp, sp + decoded.size() / sizeof(float));
++                layer = body.at("layer").get<int>();
++            } else {
++                vec = body.at("vector").get<std::vector<float>>();
++                layer = body.at("layer").get<int>();
++            }
++            const int n_embd = llama_model_n_embd_inp(this->ctx_server.model_tgt);
++            const int n_layer = llama_model_n_layer(this->ctx_server.model_tgt);
++            if ((int) vec.size() != n_embd) throw std::runtime_error("vector dim != n_embd");
++            if (layer < 1 || layer >= n_layer) throw std::runtime_error("layer out of [1, n_layer)");
++            const int err = llama_set_adapter_cvec(this->ctx_server.ctx_tgt, vec.data(), vec.size(), n_embd, layer, layer);
++            if (err != 0) throw std::runtime_error("llama_set_adapter_cvec failed");
++            res->ok(json{{"ok", true}, {"layer", layer}, {"n_embd", n_embd}, {"n_layer", n_layer}});
++        } catch (const std::exception & e) {
++            res->error(format_error_response(e.what(), ERROR_TYPE_INVALID_REQUEST));
++        }
++        return res;
++    };
++
++    this->post_insight_clear = [this](const server_http_req &) {
++        auto res = create_response();
++        llama_set_adapter_cvec(this->ctx_server.ctx_tgt, nullptr, 0, 0, 0, 0);
++        res->ok(json{{"ok", true}});
++        return res;
++    };
++
++    this->post_insight_logprob = [this](const server_http_req & req) {
++        auto res = create_response();
++        try {
++            const json body = json::parse(req.body);
++            std::vector<std::pair<std::string, std::string>> pairs;
++            if (body.contains("pairs")) {
++                for (const auto & p : body.at("pairs")) {
++                    pairs.emplace_back(p.at("prompt").get<std::string>(), p.at("continuation").get<std::string>());
++                }
++            } else {
++                pairs.emplace_back(body.at("prompt").get<std::string>(), body.at("continuation").get<std::string>());
++            }
++
++            const llama_vocab * vocab = this->ctx_server.vocab;
++            auto & rd = res->rd;
++
++            std::vector<server_task> tasks;
++            for (size_t pi = 0; pi < pairs.size(); pi++) {
++                llama_tokens ptok = tokenize_mixed(vocab, json(pairs[pi].first), true, false);
++                llama_tokens ctok = tokenize_mixed(vocab, json(pairs[pi].second), false, false);
++                if (ptok.empty()) {
++                    res->error(format_error_response("prompt tokenizes to zero tokens", ERROR_TYPE_INVALID_REQUEST));
++                    return res;
++                }
++                if (ctok.empty()) {
++                    res->error(format_error_response("continuation tokenizes to zero tokens", ERROR_TYPE_INVALID_REQUEST));
++                    return res;
++                }
++                if ((int) ctok.size() > FIGTREE_LOGPROB_MAX_OUTPUTS - 32) {
++                    res->error(format_error_response("continuation too long (max 480 tokens)", ERROR_TYPE_INVALID_REQUEST));
++                    return res;
++                }
++                server_task task = server_task(SERVER_TASK_TYPE_LOGPROB);
++                task.id = rd.get_new_id();
++                task.index = pi;
++                for (auto t : ptok) task.tokens.push_back(t);
++                task.logprob_n_prefix = (int32_t) task.tokens.size();
++                for (auto t : ctok) task.tokens.push_back(t);
++                tasks.push_back(std::move(task));
++            }
++
++            rd.post_tasks(std::move(tasks));
++            auto all_results = rd.wait_for_all(req.should_stop);
++            if (all_results.is_terminated) {
++                return res;
++            } else if (all_results.error) {
++                res->error(all_results.error->to_json());
++                return res;
++            }
++
++            json out = json::array();
++            for (auto & r : all_results.results) {
++                auto * lr = dynamic_cast<server_task_result_logprob *>(r.get());
++                GGML_ASSERT(lr != nullptr);
++                out.push_back(lr->to_json());
++            }
++            res->ok(json{{"logprobs", out}});
++        } catch (const std::exception & e) {
++            res->error(format_error_response(e.what(), ERROR_TYPE_SERVER));
++        }
++        return res;
++    };
+ }
+ 
+ std::unique_ptr<server_res_generator> server_routes::handle_slots_save(const server_http_req & req, int id_slot) {
+diff --git a/tools/server/server-context.h b/tools/server/server-context.h
+index 2c91d53..1b5ffe5 100644
+--- a/tools/server/server-context.h
++++ b/tools/server/server-context.h
+@@ -143,6 +143,11 @@ struct server_routes {
+     server_http_context::handler_t post_systemone;
+     server_http_context::handler_t get_lora_adapters;
+     server_http_context::handler_t post_lora_adapters;
++    server_http_context::handler_t get_insight_capabilities;
++    server_http_context::handler_t post_insight_register;
++    server_http_context::handler_t post_insight_apply;
++    server_http_context::handler_t post_insight_clear;
++    server_http_context::handler_t post_insight_logprob;
+ 
+     // to be used in router mode
+     json get_model_info() const;
+diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
+index 595e57f..d684214 100644
+--- a/tools/server/server-task.cpp
++++ b/tools/server/server-task.cpp
+@@ -1514,6 +1514,17 @@ json server_task_result_rerank::to_json() {
+     };
+ }
+ 
++//
++// server_task_result_logprob
++//
++json server_task_result_logprob::to_json() {
++    return json {
++        {"index",    index},
++        {"logprob",  logprob},
++        {"n_scored", n_scored},
++    };
++}
++
+ //
+ // server_task_result_tts
+ //
+diff --git a/tools/server/server-task.h b/tools/server/server-task.h
+index 234cd36..d670636 100644
+--- a/tools/server/server-task.h
++++ b/tools/server/server-task.h
+@@ -16,6 +16,7 @@
+ enum server_task_type {
+     SERVER_TASK_TYPE_COMPLETION,
+     SERVER_TASK_TYPE_EMBEDDING,
++    SERVER_TASK_TYPE_LOGPROB,
+     SERVER_TASK_TYPE_RERANK,
+     SERVER_TASK_TYPE_DECISION,
+     SERVER_TASK_TYPE_INFILL,
+@@ -247,6 +248,9 @@ struct server_task {
+     // used by SERVER_TASK_TYPE_SET_LORA
+     std::map<int, float> set_lora; // mapping adapter ID -> scale
+ 
++    // used by SERVER_TASK_TYPE_LOGPROB: continuation starts at this prompt index
++    int32_t logprob_n_prefix = -1;
++
+     // used by SERVER_TASK_TYPE_TTS
+     mtmd_helper::gen_audio::inp tts_inp;
+ 
+@@ -274,6 +278,7 @@ struct server_task {
+         switch (type) {
+             case SERVER_TASK_TYPE_COMPLETION:
+             case SERVER_TASK_TYPE_INFILL:
++            case SERVER_TASK_TYPE_LOGPROB:
+             case SERVER_TASK_TYPE_TRANSCRIBE_RT:
+                 return true;
+             case SERVER_TASK_TYPE_DECISION:
+@@ -347,7 +352,7 @@ struct server_task {
+ 
+     // embedding and rerank tasks always process their whole prompt, their state is never reused
+     bool is_stateless() const {
+-        return type == SERVER_TASK_TYPE_EMBEDDING || type == SERVER_TASK_TYPE_RERANK;
++        return type == SERVER_TASK_TYPE_EMBEDDING || type == SERVER_TASK_TYPE_LOGPROB || type == SERVER_TASK_TYPE_RERANK;
+     }
+ };
+ 
+@@ -544,6 +549,15 @@ struct server_task_result_cmpl_partial : server_task_result {
+     json to_json_anthropic();
+ };
+ 
++// teacher-forced logprob of a continuation (dense insight reward)
++struct server_task_result_logprob : server_task_result {
++    double  logprob  = 0.0;
++    int32_t n_scored = 0;
++    int32_t n_tokens = 0;
++
++    virtual json to_json() override;
++};
++
+ struct server_task_result_embd : server_task_result {
+     std::vector<std::vector<float>> embedding;
+ 
+diff --git a/tools/server/server.cpp b/tools/server/server.cpp
+index ad76a5d..7fb7243 100644
+--- a/tools/server/server.cpp
++++ b/tools/server/server.cpp
+@@ -183,6 +183,11 @@ static bool server_prepare_params(common_params & params, server_role_type role_
+ 
+ // the API of every server; a router points the handlers in routes at its proxies before calling this
+ static void server_register_routes(server_http_context & ctx_http, server_routes & routes) {
++    ctx_http.get ("/insights/capabilities",    ex_wrapper(routes.get_insight_capabilities));
++    ctx_http.post("/insights/register",        ex_wrapper(routes.post_insight_register));
++    ctx_http.post("/insights/apply",           ex_wrapper(routes.post_insight_apply));
++    ctx_http.post("/insights/clear",           ex_wrapper(routes.post_insight_clear));
++    ctx_http.post("/insights/logprob",        ex_wrapper(routes.post_insight_logprob));
+     ctx_http.get ("/health",                   ex_wrapper(routes.get_health)); // public endpoint (no API key check)
+     ctx_http.get ("/v1/health",                ex_wrapper(routes.get_health)); // public endpoint (no API key check)
+     ctx_http.get ("/metrics",                  ex_wrapper(routes.get_metrics));
