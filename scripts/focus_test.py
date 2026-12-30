@@ -52,6 +52,7 @@ def main() -> None:
     ap.add_argument("--boundary", required=True)
     ap.add_argument("--n-seeds", type=int, default=12)
     ap.add_argument("--seed-base", type=int, default=900000)
+    ap.add_argument("--skip-focused", action="store_true", help="only run the noise floor")
     ap.add_argument("--stock-dir", default="results/runs/baseline-hard15-t1-5seed")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
@@ -72,13 +73,21 @@ def main() -> None:
     print("== noise floor: same-seed stock re-run ==", flush=True)
     tasks_all = load_tasks(args.tasks)
     stock_orig = json.loads((Path(args.stock_dir) / "aggregate.json").read_text())
-    diffs = []
+    noise_rec = {"seeds": [], "rerun_passes": [], "orig_passes": [], "diffs": []}
     for seed in STOCK_SEEDS:
         passes = sum(1 for t in tasks_all if run_one(t, args.endpoint, args.model, seed))
         orig = round(stock_orig["per_seed_pass_rate"][str(seed)] * len(tasks_all) / 100)
-        diffs.append(passes - orig)
+        noise_rec["seeds"].append(seed)
+        noise_rec["rerun_passes"].append(passes)
+        noise_rec["orig_passes"].append(orig)
+        noise_rec["diffs"].append(passes - orig)
         print(f"  seed {seed}: rerun {passes}/15 (orig {orig}) d={passes - orig:+d}", flush=True)
-    print(f"  noise floor (same-seed rerun, per-task-equivalent): {diffs}", flush=True)
+    (out / "noise_floor.json").write_text(json.dumps(noise_rec, indent=2) + "\n")
+    print(f"  noise floor: {noise_rec['diffs']}", flush=True)
+
+    if args.skip_focused:
+        print("== skipping focused test (--skip-focused) ==", flush=True)
+        return
 
     # 2) focused stock vs treatment on the single task
     print(f"== focused: {args.task_id}, {args.n_seeds} fresh seeds ==", flush=True)
