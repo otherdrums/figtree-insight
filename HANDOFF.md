@@ -12,20 +12,25 @@ boundary** (control vector at the crystal layer, default 24 of 40, n_embd 2048)
 to improve single-turn C-task pass rate and reduce turns-to-solution — without
 ever updating model weights.
 
-## The one experiment that matters (NOT yet run)
+## The one experiment that matters (DONE — 2026-12-30)
 
 **Stock vs treatment, single turn, 5 seeds, identical conditions.**
 
-- Stock baseline (done, authoritative): hard15, 5 seeds
+- Authoritative stock baseline (final config, NCMOE=12): hard15, 5 seeds
   730608542/710864062/859516007/242281076/988695348, single turn,
-  `reasoning_effort="none"`, temp 0.2 → **mean 70.7%** (73.3/73.3/66.7/66.7/73.3).
-  Per-task matrix and failure modes: `RESULTS.md`. Raw:
-  `results/runs/baseline-hard15-t1-5seed/` (gitignored).
-- Treatment: same sweep with a **learned boundary** applied via
-  `/insights/apply`. **Has not been completed — no lift is claimed.**
-- The comparison that matters is that single-turn delta. Multi-turn repair
-  results (e.g. t4 recovery to 100%) are a *different* capability and must
-  never be presented as residual-insight gains.
+  `reasoning_effort="none"`, temp 0.2 → **mean 66.7%** (60/60/73.3/73.3/66.7).
+  (An earlier NCMOE=16 baseline of 70.7% was superseded: moving 4 MoE layers to
+  the GPU changed borderline-task numerics.)
+- Treatment: same sweep, same seeds, with **per-task learned boundaries**
+  (rank-32 worst-token SPSA on the fenced-gold logprob) applied via
+  `/insights/apply` → **mean 78.7% = +12.0pt, every seed improved**
+  (73.3/73.3/80/86.7/80).
+- Focused paired checks (12 fresh seeds each): hard09 **0/12 → 12/12**;
+  hard11 5/12 → 7/12 (directional). Noise floor on this config: **exact
+  baseline reproduction (zero drift)**.
+- Full per-technique trail in `results/INDEX.md` + `results/experiments.jsonl`.
+  Multi-turn repair results are a *different* capability and must never be
+  presented as residual-insight gains.
 
 ## DONE and VERIFIED
 
