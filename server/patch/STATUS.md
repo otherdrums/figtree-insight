@@ -88,3 +88,14 @@ see `insight_v1_reference.md`.
 - Python learner: train the boundary (control vector) against the dense reward
   (`/insights/logprob` gold-continuation score, `insight/learn.py --reward dense`)
   on the stable failure set, then re-benchmark heldout — **in progress**.
+
+## Audit notes (post-verification)
+- **apply/clear run on HTTP handler threads.** `llama_adapter_cvec::apply` writes the cvec
+  tensors directly; a *concurrent* decode could read them mid-write. All current clients
+  (bench, learners) serialize requests and never decode while applying, so this is safe in
+  practice — but a concurrent client would race. Routing apply/clear through a CONTROL task
+  on the main loop would close this properly if concurrency ever matters.
+- **parse_special=true (fixed).** The logprob endpoint originally tokenized prompts with
+  `parse_special=false`, so ChatML markers (`<|im_start|>` etc.) became subword text
+  (42 tokens vs 18) — the reward scored the gold continuation against a *different* prompt
+  than the chat path feeds the model. Fixed in the handler + patch recipe.
