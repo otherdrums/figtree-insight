@@ -29,7 +29,7 @@ Training set (stable failures): hard05, hard09, hard11, hard14.
 | insight | dense-spsa boundary | 40 iters SPSA, lr 0.5 δ 1.0, train on hard05/09/11/14, gold-logprob reward | in progress | training |
 | insight | surrogate-spsa | reward surrogate trained on Quadro (collect.py + surrogate.py) | not yet run | built |
 | insight | jepa-reinforce | REINFORCE boundary predictor, trainable on Quadro GPU | not yet run | built |
-| insight | jepa-pretrain | BYOL-style encoder pretrain on task corpus (pure local) | not yet run | built |
+| insight | jepa-pretrain | BYOL encoder pretrain on task corpus (pure local) | converged (loss ~1e-6) | runs on Quadro; collapses with 15 samples - demo only |
 
 ## Superseded / invalid (do not cite)
 
