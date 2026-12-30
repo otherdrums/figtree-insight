@@ -127,6 +127,14 @@ same single-vector apply endpoint). The graph:
   the earlier sparse pass/fail reward (zero gradient on all-fail tasks).
   Per-iteration: apply `θ±δd`, score, step `θ += lr·(r₊−r₋)/(2δ)·d`, norm-capped.
   Logs per-iteration stats with `--log` (for `results/experiments.jsonl` tracking).
+  - `--base path[:coeff],...`: chained-refinement mode — SPSA trains a residual
+    *delta* on top of an always-applied base composition (`insight = base + delta`).
+  - `--bad-dir` + `--bad-seeds`: **contrastive reward** — shaped(gold logprob)
+    minus the shaped logprob of the model's own failing response recorded from a
+    stock run, so the boundary learns to suppress its actual failure mode rather
+    than only pull toward gold.
+  - `--init`: resume SPSA from a previously trained vector (projected into the
+    subspace when `--rank` is used).
 - **Reward collector + surrogate** (`insight/collect.py`, `insight/surrogate.py`):
   sample `(task, boundary) → per-token logprob` pairs from the server when it is
   idle, then fit a small MLP regressor that predicts the reward locally. Lets
