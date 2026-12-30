@@ -27,16 +27,28 @@ class InsightServerClient:
     def capabilities(self) -> dict[str, Any]:
         return self._get("/insights/capabilities")
 
-    def register(self, *, insight_id: str, vector: np.ndarray, layer: int | None = None, meta: dict[str, Any] | None = None) -> dict[str, Any]:
+    def register(
+        self,
+        *,
+        insight_id: str,
+        vector: np.ndarray,
+        layer: int | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         vec = np.asarray(vector, dtype=np.float32).reshape(-1)
-        return self._post("/insights/register", {
-            "insight_id": insight_id,
-            "layer": layer,
-            "vector_b64": base64.b64encode(vec.tobytes()).decode("ascii"),
-            "meta": meta or {},
-        })
+        return self._post(
+            "/insights/register",
+            {
+                "insight_id": insight_id,
+                "layer": layer,
+                "vector_b64": base64.b64encode(vec.tobytes()).decode("ascii"),
+                "meta": meta or {},
+            },
+        )
 
-    def apply(self, *, insight_id: str | None = None, vector: np.ndarray | None = None, layer: int) -> dict[str, Any]:
+    def apply(
+        self, *, insight_id: str | None = None, vector: np.ndarray | None = None, layer: int
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {"layer": layer}
         if insight_id is not None:
             payload["insight_id"] = insight_id
@@ -50,5 +62,32 @@ class InsightServerClient:
     def clear(self) -> dict[str, Any]:
         return self._post("/insights/clear", {})
 
-    def completion(self, *, prompt: str, n_predict: int = 32, temperature: float = 0.0, seed: int = 0, n_probs: int = 0) -> dict[str, Any]:
-        return self._post("/completion", {"prompt": prompt, "n_predict": n_predict, "temperature": temperature, "seed": seed, "n_probs": n_probs})
+    def logprob(self, *, pairs: list[dict[str, str]]) -> dict[str, Any]:
+        """Teacher-forced logprob of continuations given prompts.
+
+        pairs: [{"prompt": str, "continuation": str}, ...]
+        Returns {"logprobs": [{"index", "logprob", "n_scored"}, ...]} in request order.
+        The server decodes prompt+continuation and sums logsoftmax over the
+        continuation tokens under the currently applied boundary.
+        """
+        return self._post("/insights/logprob", {"pairs": pairs})
+
+    def completion(
+        self,
+        *,
+        prompt: str,
+        n_predict: int = 32,
+        temperature: float = 0.0,
+        seed: int = 0,
+        n_probs: int = 0,
+    ) -> dict[str, Any]:
+        return self._post(
+            "/completion",
+            {
+                "prompt": prompt,
+                "n_predict": n_predict,
+                "temperature": temperature,
+                "seed": seed,
+                "n_probs": n_probs,
+            },
+        )

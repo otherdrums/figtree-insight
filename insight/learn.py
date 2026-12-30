@@ -9,13 +9,40 @@ import numpy as np
 from .client import InsightServerClient
 from bench.runner import load_tasks, run_task
 
+SYSTEM = (
+    "You write correct, minimal C programs. "
+    "Return only the full C source code in a single ```c block. No explanation."
+)
 
-def reward_on(task, client, model, insight, layer, seed=0):
-    """Apply insight, run one-turn generation, return [0..1] reward = tests passed / total."""
+
+def chat_prompt_for(task) -> str:
+    """Approximate the server's chat-template rendering (ChatML family, as used by Qwen).
+
+    The benchmark sends [system, user] messages; generation starts right after the
+    assistant marker. Scoring the gold continuation from exactly this prefix makes the
+    dense reward align with what the model actually conditions on.
+    """
+    return (
+        f"<|im_start|>system\n{SYSTEM}<|im_end|>\n"
+        f"<|im_start|>user\n{task.prompt}<|im_end|>\n"
+        "<|im_start|>assistant\n"
+    )
+
+
+def reward_sparse(task, client, model, insight, layer, seed=0):
+    """Sparse reward: fraction of hidden tests passed on a one-turn generation."""
     client.apply(vector=insight, layer=layer)
     try:
-        r = run_task(task, endpoint=client.endpoint, model=model, mode="treatment",
-                     max_turns=1, temperature=0.0, max_tokens=1024)
+        r = run_task(
+            task,
+            endpoint=client.endpoint,
+            model=model,
+            mode="treatment",
+            max_turns=1,
+            temperature=0.0,
+            max_tokens=1024,
+            seed=seed,
+        )
     finally:
         client.clear()
     if r.tests_total == 0:
@@ -23,14 +50,32 @@ def reward_on(task, client, model, insight, layer, seed=0):
     return (r.tests_passed or 0) / r.tests_total
 
 
-def evaluate(tasks, client, model, insight, layer):
-    """Mean reward over tasks (and pass rate)."""
+def reward_dense(task, client, model, insight, layer):
+    """Dense reward: mean teacher-forced logprob of the gold solution per token.
+
+    Smooth in the boundary vector (logits -> logsoftmax), so SPSA gets a real
+    gradient even where every sampled completion fails (unlike the sparse reward).
+    """
+    client.apply(vector=insight, layer=layer)
+    try:
+        r = client.logprob(
+            pairs=[{"prompt": chat_prompt_for(task), "continuation": task.gold_solution}]
+        )
+        lp = r["logprobs"][0]
+        n = lp.get("n_scored") or 0
+        return lp["logprob"] / n if n else -100.0
+    finally:
+        client.clear()
+
+
+def evaluate(tasks, client, model, insight, layer, reward_fn):
+    """Mean reward over tasks; for the sparse fn also returns pass count."""
     rewards = []
     passed = 0
     for t in tasks:
-        rw = reward_on(t, client, model, insight, layer)
+        rw = reward_fn(t, client, model, insight, layer)
         rewards.append(rw)
-        if rw >= 1.0:
+        if reward_fn is reward_sparse and rw >= 1.0:
             passed += 1
     return float(np.mean(rewards)), passed, len(tasks)
 
@@ -42,10 +87,17 @@ def main() -> None:
     ap.add_argument("--endpoint", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--layer", type=int, default=None)
-    ap.add_argument("--iterations", type=int, default=8)
-    ap.add_argument("--lr", type=float, default=0.4)
+    ap.add_argument("--reward", choices=["dense", "sparse"], default="dense")
+    ap.add_argument("--iterations", type=int, default=30)
+    ap.add_argument("--lr", type=float, default=0.5)
     ap.add_argument("--delta", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--norm-cap", type=float, default=8.0)
+    ap.add_argument(
+        "--checkpoint-pass",
+        action="store_true",
+        help="final one-turn pass-rate eval on train tasks",
+    )
     ap.add_argument("--out", default="insight.npy")
     args = ap.parse_args()
 
@@ -62,35 +114,52 @@ def main() -> None:
     heldout = [t for t in tasks if t.id not in train_ids]
     print(f"train={[t.id for t in train]} heldout={[t.id for t in heldout]}")
 
+    reward_fn = reward_sparse if args.reward == "sparse" else reward_dense
+
     rng = np.random.default_rng(args.seed)
     insight = np.zeros(dim, dtype=np.float32)
 
-    best = (insight.copy(), -1.0)
+    best = (insight.copy(), -float("inf"))
     for it in range(args.iterations):
         d = rng.standard_normal(dim).astype(np.float32)
-        d /= (np.linalg.norm(d) + 1e-9)
-        rp = evaluate(train, client, model, insight + args.delta * d, layer)[0]
-        rm = evaluate(train, client, model, insight - args.delta * d, layer)[0]
+        d /= np.linalg.norm(d) + 1e-9
+        rp = evaluate(train, client, model, insight + args.delta * d, layer, reward_fn)[0]
+        rm = evaluate(train, client, model, insight - args.delta * d, layer, reward_fn)[0]
         grad = (rp - rm) / (2 * args.delta) * d
         insight = insight + args.lr * grad
         insight = insight.astype(np.float32)
-        # keep norm bounded
         n = np.linalg.norm(insight)
-        if n > 8.0:
-            insight *= 8.0 / n
-        r_cur = evaluate(train, client, model, insight, layer)[0]
+        if n > args.norm_cap:
+            insight *= args.norm_cap / n
+        r_cur = evaluate(train, client, model, insight, layer, reward_fn)[0]
         if r_cur > best[1]:
             best = (insight.copy(), r_cur)
-        print(json.dumps({"iter": it, "r_plus": round(rp, 3), "r_minus": round(rm, 3),
-                          "r_cur": round(r_cur, 3), "norm": round(float(np.linalg.norm(insight)), 2)}))
+        print(
+            json.dumps(
+                {
+                    "iter": it,
+                    "r_plus": round(rp, 4),
+                    "r_minus": round(rm, 4),
+                    "r_cur": round(r_cur, 4),
+                    "best": round(best[1], 4),
+                    "norm": round(float(np.linalg.norm(insight)), 2),
+                }
+            )
+        )
 
     insight, r_best = best
     np.save(args.out, insight)
-    print(json.dumps({"saved": args.out, "train_reward": r_best, "norm": float(np.linalg.norm(insight))}))
+    print(
+        json.dumps(
+            {"saved": args.out, "train_reward": r_best, "norm": float(np.linalg.norm(insight))}
+        )
+    )
 
-    # final heldout eval
-    hr = evaluate(heldout, client, model, insight, layer)
-    print(json.dumps({"heldout_reward": hr[0], "heldout_pass": f"{hr[1]}/{hr[2]}"}))
+    if args.checkpoint_pass:
+        pr = evaluate(train, client, model, insight, layer, reward_sparse)
+        print(json.dumps({"train_pass_one_turn": f"{pr[1]}/{pr[2]}"}))
+        hr = evaluate(heldout, client, model, insight, layer, reward_sparse)
+        print(json.dumps({"heldout_pass_one_turn": f"{hr[1]}/{hr[2]}"}))
 
 
 if __name__ == "__main__":

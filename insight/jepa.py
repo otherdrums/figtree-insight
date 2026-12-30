@@ -18,7 +18,7 @@ def _ngram_features(text: str, n_feats: int = 8192) -> torch.Tensor:
     t = text.lower()
     for n in (1, 2, 3, 4):
         for i in range(len(t) - n + 1):
-            h = hash(t[i:i+n]) & 0x7fffffff
+            h = hash(t[i : i + n]) & 0x7FFFFFFF
             x[h % n_feats] += 1.0
     norm = np.linalg.norm(x) + 1e-9
     return torch.from_numpy(x / norm).float()
@@ -26,6 +26,7 @@ def _ngram_features(text: str, n_feats: int = 8192) -> torch.Tensor:
 
 class JEPA(nn.Module):
     """Small external predictor: task text -> residual boundary (control vector)."""
+
     def __init__(self, n_feats: int = 8192, latent: int = 256, out: int = 2048):
         super().__init__()
         self.encoder = nn.Sequential(
@@ -56,8 +57,15 @@ def reward_on(task, client, model, boundary, layer):
     """Apply boundary, run one-turn generation, return test-fraction reward [0..1]."""
     client.apply(vector=boundary, layer=layer)
     try:
-        r = run_task(task, endpoint=client.endpoint, model=model, mode="treatment",
-                     max_turns=1, temperature=0.0, max_tokens=500)
+        r = run_task(
+            task,
+            endpoint=client.endpoint,
+            model=model,
+            mode="treatment",
+            max_turns=1,
+            temperature=0.0,
+            max_tokens=500,
+        )
     finally:
         client.clear()
     if r.tests_total == 0:
@@ -93,15 +101,23 @@ def main() -> None:
     train_ids = {x.strip() for x in args.train_ids.split(",") if x.strip()}
     train = [t for t in tasks if t.id in train_ids]
     heldout = [t for t in tasks if t.id not in train_ids]
-    print(json.dumps({"layer": layer, "dim": dim, "train": [t.id for t in train],
-                      "heldout": [t.id for t in heldout]}))
+    print(
+        json.dumps(
+            {
+                "layer": layer,
+                "dim": dim,
+                "train": [t.id for t in train],
+                "heldout": [t.id for t in heldout],
+            }
+        )
+    )
 
     jepa = JEPA(out=dim)
     opt = torch.optim.Adam(jepa.parameters(), lr=args.lr)
 
     baseline = 0.0
     for epoch in range(args.epochs):
-        sigma = args.sigma * (0.6 ** epoch)
+        sigma = args.sigma * (0.6**epoch)
         for t in train:
             feat = _ngram_features(t.prompt).unsqueeze(0)
             mu = jepa(feat)  # [1, dim]
@@ -117,14 +133,23 @@ def main() -> None:
             baseline = 0.9 * baseline + 0.1 * rb
             # policy gradient: sum (r - baseline) * eps / sigma
             grad = torch.zeros_like(mu)
-            for (r, eps) in grads:
+            for r, eps in grads:
                 grad += (r - baseline) * eps / sigma
             grad = grad / args.samples
             opt.zero_grad()
             mu.backward(-grad)  # maximize: loss = -sum grad*mu
             opt.step()
-            print(json.dumps({"epoch": epoch, "task": t.id, "reward_mean": round(rb, 3),
-                              "baseline": round(baseline, 3), "sigma": round(sigma, 2)}))
+            print(
+                json.dumps(
+                    {
+                        "epoch": epoch,
+                        "task": t.id,
+                        "reward_mean": round(rb, 3),
+                        "baseline": round(baseline, 3),
+                        "sigma": round(sigma, 2),
+                    }
+                )
+            )
 
     torch.save(jepa.state_dict(), args.out)
     print(json.dumps({"saved": args.out, "norm_scale": round(float(jepa._scale.item()), 2)}))

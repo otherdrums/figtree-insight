@@ -165,7 +165,9 @@ class InsightStore:
 
     def get_insight(self, insight_id: str) -> InsightRecord | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM insights WHERE insight_id=?", (insight_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM insights WHERE insight_id=?", (insight_id,)
+            ).fetchone()
         if not row:
             return None
         return self._row_to_insight(row)
@@ -176,13 +178,17 @@ class InsightStore:
             raise KeyError(insight_id)
         return np.load(rec.tensor_path)
 
-    def list_insights(self, *, status: str | None = "active", kind: str | None = None) -> list[InsightRecord]:
+    def list_insights(
+        self, *, status: str | None = "active", kind: str | None = None
+    ) -> list[InsightRecord]:
         q = "SELECT * FROM insights WHERE 1=1"
         args: list[Any] = []
         if status:
-            q += " AND status=?"; args.append(status)
+            q += " AND status=?"
+            args.append(status)
         if kind:
-            q += " AND kind=?"; args.append(kind)
+            q += " AND kind=?"
+            args.append(kind)
         q += " ORDER BY utility_score DESC, updated_at DESC"
         with self._connect() as conn:
             rows = conn.execute(q, args).fetchall()
@@ -190,7 +196,9 @@ class InsightStore:
 
     def update_utility(self, insight_id: str, *, success: bool, steps_saved: float = 0.0) -> None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM insights WHERE insight_id=?", (insight_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM insights WHERE insight_id=?", (insight_id,)
+            ).fetchone()
             if not row:
                 return
             use_count = int(row["use_count"]) + 1
@@ -203,10 +211,20 @@ class InsightStore:
             conn.execute(
                 """UPDATE insights SET use_count=?, success_count=?, failure_count=?, mean_steps_saved=?,
                    utility_score=?, updated_at=? WHERE insight_id=?""",
-                (use_count, success_count, failure_count, mean_steps_saved, utility_score, _now(), insight_id),
+                (
+                    use_count,
+                    success_count,
+                    failure_count,
+                    mean_steps_saved,
+                    utility_score,
+                    _now(),
+                    insight_id,
+                ),
             )
 
-    def find_near_duplicates(self, vector: np.ndarray, *, threshold: float = 0.97, limit: int = 5) -> list[tuple[InsightRecord, float]]:
+    def find_near_duplicates(
+        self, vector: np.ndarray, *, threshold: float = 0.97, limit: int = 5
+    ) -> list[tuple[InsightRecord, float]]:
         vec = np.asarray(vector, dtype=np.float32).reshape(-1)
         n = np.linalg.norm(vec) + 1e-9
         out: list[tuple[InsightRecord, float]] = []
@@ -233,11 +251,26 @@ class InsightStore:
                  tests_passed, tests_total, failure_mode, insight_ids_json, meta_json)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
-                    traj.trajectory_id, traj.task_id, traj.run_id, traj.mode, traj.model_id,
-                    traj.started_at, traj.ended_at, int(traj.success), traj.turns_to_solution,
-                    traj.loops_to_solution, traj.model_calls, traj.tokens_in_total, traj.tokens_out_total,
-                    traj.wall_ms_total, None if traj.compile_ok is None else int(traj.compile_ok),
-                    traj.tests_passed, traj.tests_total, traj.failure_mode, _json(traj.insight_ids), _json(traj.meta),
+                    traj.trajectory_id,
+                    traj.task_id,
+                    traj.run_id,
+                    traj.mode,
+                    traj.model_id,
+                    traj.started_at,
+                    traj.ended_at,
+                    int(traj.success),
+                    traj.turns_to_solution,
+                    traj.loops_to_solution,
+                    traj.model_calls,
+                    traj.tokens_in_total,
+                    traj.tokens_out_total,
+                    traj.wall_ms_total,
+                    None if traj.compile_ok is None else int(traj.compile_ok),
+                    traj.tests_passed,
+                    traj.tests_total,
+                    traj.failure_mode,
+                    _json(traj.insight_ids),
+                    _json(traj.meta),
                 ),
             )
             for t in turns:
@@ -248,36 +281,80 @@ class InsightStore:
                      tests_total, pivotal, success_after_turn, meta_json)
                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
-                        t.turn_id, t.trajectory_id, t.turn_idx, t.loop_idx, t.prompt_ref, t.response_text,
-                        _json(t.tool_results), _json(t.insight_ids), t.residual_snapshot_ref, t.token_in, t.token_out,
-                        t.wall_ms, None if t.compile_ok is None else int(t.compile_ok), t.tests_passed, t.tests_total,
-                        int(t.pivotal), int(t.success_after_turn), _json(t.meta),
+                        t.turn_id,
+                        t.trajectory_id,
+                        t.turn_idx,
+                        t.loop_idx,
+                        t.prompt_ref,
+                        t.response_text,
+                        _json(t.tool_results),
+                        _json(t.insight_ids),
+                        t.residual_snapshot_ref,
+                        t.token_in,
+                        t.token_out,
+                        t.wall_ms,
+                        None if t.compile_ok is None else int(t.compile_ok),
+                        t.tests_passed,
+                        t.tests_total,
+                        int(t.pivotal),
+                        int(t.success_after_turn),
+                        _json(t.meta),
                     ),
                 )
 
-    def get_trajectory(self, trajectory_id: str) -> tuple[TrajectoryRecord, list[TurnRecord]] | None:
+    def get_trajectory(
+        self, trajectory_id: str
+    ) -> tuple[TrajectoryRecord, list[TurnRecord]] | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM trajectories WHERE trajectory_id=?", (trajectory_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM trajectories WHERE trajectory_id=?", (trajectory_id,)
+            ).fetchone()
             if not row:
                 return None
-            trows = conn.execute("SELECT * FROM turns WHERE trajectory_id=? ORDER BY turn_idx", (trajectory_id,)).fetchall()
+            trows = conn.execute(
+                "SELECT * FROM turns WHERE trajectory_id=? ORDER BY turn_idx", (trajectory_id,)
+            ).fetchall()
         traj = TrajectoryRecord(
-            trajectory_id=row["trajectory_id"], task_id=row["task_id"], run_id=row["run_id"], mode=row["mode"],
-            model_id=row["model_id"], started_at=row["started_at"], ended_at=row["ended_at"], success=bool(row["success"]),
-            turns_to_solution=row["turns_to_solution"], loops_to_solution=row["loops_to_solution"],
-            model_calls=row["model_calls"], tokens_in_total=row["tokens_in_total"], tokens_out_total=row["tokens_out_total"],
-            wall_ms_total=row["wall_ms_total"], compile_ok=None if row["compile_ok"] is None else bool(row["compile_ok"]),
-            tests_passed=row["tests_passed"], tests_total=row["tests_total"], failure_mode=row["failure_mode"],
-            insight_ids=_jload(row["insight_ids_json"], []), meta=_jload(row["meta_json"], {}),
+            trajectory_id=row["trajectory_id"],
+            task_id=row["task_id"],
+            run_id=row["run_id"],
+            mode=row["mode"],
+            model_id=row["model_id"],
+            started_at=row["started_at"],
+            ended_at=row["ended_at"],
+            success=bool(row["success"]),
+            turns_to_solution=row["turns_to_solution"],
+            loops_to_solution=row["loops_to_solution"],
+            model_calls=row["model_calls"],
+            tokens_in_total=row["tokens_in_total"],
+            tokens_out_total=row["tokens_out_total"],
+            wall_ms_total=row["wall_ms_total"],
+            compile_ok=None if row["compile_ok"] is None else bool(row["compile_ok"]),
+            tests_passed=row["tests_passed"],
+            tests_total=row["tests_total"],
+            failure_mode=row["failure_mode"],
+            insight_ids=_jload(row["insight_ids_json"], []),
+            meta=_jload(row["meta_json"], {}),
         )
         turns = [
             TurnRecord(
-                turn_id=r["turn_id"], trajectory_id=r["trajectory_id"], turn_idx=r["turn_idx"], loop_idx=r["loop_idx"],
-                prompt_ref=r["prompt_ref"], response_text=r["response_text"], tool_results=_jload(r["tool_results_json"], []),
-                insight_ids=_jload(r["insight_ids_json"], []), residual_snapshot_ref=r["residual_snapshot_ref"],
-                token_in=r["token_in"], token_out=r["token_out"], wall_ms=r["wall_ms"],
-                compile_ok=None if r["compile_ok"] is None else bool(r["compile_ok"]), tests_passed=r["tests_passed"],
-                tests_total=r["tests_total"], pivotal=bool(r["pivotal"]), success_after_turn=bool(r["success_after_turn"]),
+                turn_id=r["turn_id"],
+                trajectory_id=r["trajectory_id"],
+                turn_idx=r["turn_idx"],
+                loop_idx=r["loop_idx"],
+                prompt_ref=r["prompt_ref"],
+                response_text=r["response_text"],
+                tool_results=_jload(r["tool_results_json"], []),
+                insight_ids=_jload(r["insight_ids_json"], []),
+                residual_snapshot_ref=r["residual_snapshot_ref"],
+                token_in=r["token_in"],
+                token_out=r["token_out"],
+                wall_ms=r["wall_ms"],
+                compile_ok=None if r["compile_ok"] is None else bool(r["compile_ok"]),
+                tests_passed=r["tests_passed"],
+                tests_total=r["tests_total"],
+                pivotal=bool(r["pivotal"]),
+                success_after_turn=bool(r["success_after_turn"]),
                 meta=_jload(r["meta_json"], {}),
             )
             for r in trows
@@ -285,7 +362,15 @@ class InsightStore:
         return traj, turns
 
     # --- edges ---
-    def add_edge(self, *, src_id: str, dst_id: str, edge_type: str, weight: float = 1.0, meta: dict[str, Any] | None = None) -> str:
+    def add_edge(
+        self,
+        *,
+        src_id: str,
+        dst_id: str,
+        edge_type: str,
+        weight: float = 1.0,
+        meta: dict[str, Any] | None = None,
+    ) -> str:
         edge_id = f"edge_{_jid()}"
         with self._connect() as conn:
             conn.execute(
@@ -298,24 +383,58 @@ class InsightStore:
         q = "SELECT * FROM edges WHERE (src_id=? OR dst_id=?)"
         args: list[Any] = [node_id, node_id]
         if edge_type:
-            q += " AND edge_type=?"; args.append(edge_type)
+            q += " AND edge_type=?"
+            args.append(edge_type)
         with self._connect() as conn:
             rows = conn.execute(q, args).fetchall()
         return [dict(r) for r in rows]
 
     # --- metrics ---
-    def log_metric(self, *, run_id: str, name: str, value: float, mode: str, task_id: str | None = None, unit: str | None = None, meta: dict[str, Any] | None = None) -> None:
+    def log_metric(
+        self,
+        *,
+        run_id: str,
+        name: str,
+        value: float,
+        mode: str,
+        task_id: str | None = None,
+        unit: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO metrics (metric_id, run_id, task_id, mode, name, value, unit, meta_json, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                (f"m_{_jid()}", run_id, task_id, mode, name, float(value), unit, _json(meta or {}), _now()),
+                (
+                    f"m_{_jid()}",
+                    run_id,
+                    task_id,
+                    mode,
+                    name,
+                    float(value),
+                    unit,
+                    _json(meta or {}),
+                    _now(),
+                ),
             )
 
     def _row_to_insight(self, row: sqlite3.Row) -> InsightRecord:
         return InsightRecord(
-            insight_id=row["insight_id"], kind=row["kind"], model_id=row["model_id"], layer=row["layer"], dim=row["dim"],
-            tensor_path=row["tensor_path"], norm=row["norm"], source=row["source"], status=row["status"],
-            tags=_jload(row["tags_json"], []), meta=_jload(row["meta_json"], {}), utility_score=row["utility_score"],
-            use_count=row["use_count"], success_count=row["success_count"], failure_count=row["failure_count"],
-            mean_steps_saved=row["mean_steps_saved"], created_at=row["created_at"], updated_at=row["updated_at"],
+            insight_id=row["insight_id"],
+            kind=row["kind"],
+            model_id=row["model_id"],
+            layer=row["layer"],
+            dim=row["dim"],
+            tensor_path=row["tensor_path"],
+            norm=row["norm"],
+            source=row["source"],
+            status=row["status"],
+            tags=_jload(row["tags_json"], []),
+            meta=_jload(row["meta_json"], {}),
+            utility_score=row["utility_score"],
+            use_count=row["use_count"],
+            success_count=row["success_count"],
+            failure_count=row["failure_count"],
+            mean_steps_saved=row["mean_steps_saved"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
         )
