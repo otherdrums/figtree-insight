@@ -1,104 +1,153 @@
 # Theory
 
 ## Problem
-A frozen code-capable LLM can solve C tasks, but may require many turns, tokens, and retries. We want the *system* to get faster at similar tasks over time **without updating model weights**.
 
-## Core mechanism: residual insight channel
+A frozen, code-capable LLM solves C tasks, but sometimes needs multiple turns,
+tokens, and retries. We want the *system* to get faster at similar tasks over
+time **without updating model weights**. All learning must live outside the
+model, in artifacts we control and can inspect.
 
-A frozen transformer represents context as residual-stream activations. Instead of adding more text context (which costs prompt tokens and relies on in-context interpretation), we predict a small **boundary/residual insight vector** and inject it into the model's forward pass at a chosen **crystal layer**.
+## Core mechanism: the residual boundary
 
-- **Text context:** flexible but verbose; consumes context window; model must parse/reason from tokens.
-- **Residual insight:** compact (one or few vectors of `n_embd`); injected directly into internal state; can steer computation before formatting.
-- **MoE routing:** selects experts inside the frozen model; not a learned external memory. Insight injection is orthogonal: it changes the residual state that experts see.
+A transformer's forward pass processes a residual stream: at every layer,
+`h_L ← h_L + f_L(h_L, ...)`. Instead of adding more *text* context (which costs
+prompt tokens and relies on the model parsing and obeying prose), we add a
+small learned **boundary vector** directly to the residual stream at one chosen
+layer:
 
-The external JEPA learns to predict *which residual state* helps the frozen model produce correct C continuations. Language and execution remain inside the frozen model.
+```
+h_L ← h_L + v          (v ∈ R^n_embd, injected at the "crystal" layer L)
+```
 
-## Why through-model NLL is the right objective
+This is exactly what llama.cpp's **control-vector** machinery
+(`llama_adapter_cvec`) implements; our overlay exposes it per-layer over HTTP.
+The learned artifact is one vector of `n_embd = 2048` floats per insight —
+about 8 KB — compared to hundreds of tokens of textual guidance.
 
-Cosine similarity to a captured residual is a proxy, not the goal. A boundary is useful only if the frozen model's likelihood of the correct continuation improves when the boundary is injected.
+What injection is and isn't:
 
-Therefore training uses **through-model NLL/CE**:
+- **Direct steering:** the boundary changes the internal state the later layers
+  (and, in this MoE model, the router) consume. It is not a learned memory bank
+  and not a weight edit.
+- **Frozen consumer:** language, formatting, and execution all stay inside the
+  frozen model. The boundary only nudges conditions — the model still has to do
+  the work, which is precisely what makes the pass/fail signal meaningful.
+- **Non-destructive gate:** a zero boundary must reproduce baseline exactly.
+  Verified: zero-vector apply is bit-identical to clear and to stock.
 
-`L = -log P_gold(answer | prompt, inject(boundary_theta(prompt)))`
+## Why a single "crystal" layer at ~0.6·n_layer
 
-The frozen model provides the forward pass and loss signal; gradients/update apply only to the external JEPA/head parameters (`theta`). This makes the objective *consumer-defined*: the boundary is good if the frozen consumer can use it.
+Following the boundary-work practice recorded in mathdb
+(`docs/boundary_residual.md`, AGPL — referenced, not copied), injection works
+best **after commitment but before formatting**: too early and the signal is
+rewritten by the bulk of the network; too late and it cannot meaningfully
+change the trajectory. The rule of thumb is ~60% depth; for Qwen4-35B-A3B
+(n_layer = 40) that is layer **24**, and it is configurable via the API.
 
-Teacher-forced gold logprob is used for stable measurement; autoregressive generation is used for end-to-end task success.
+This is an empirical heuristic, not a theorem. We verify it the only way that
+counts: does injecting at the chosen layer change the model's likelihood of the
+correct continuation, measured causally? (To date we have verified that a
+non-zero vector at layer 24 *steers* logits; learning a vector that steers them
+*well* is the in-progress step.)
 
-## Crystal-layer injection and suffix replay
+## Why teacher-forced logprob is the right dense reward
 
-Following the mathdb/LARQL-style finding recorded in mathdb `docs/boundary_residual.md`:
+The objective of a boundary is: **the frozen model's likelihood of the correct
+continuation improves when the boundary is injected.** Formally,
 
-- Capture/use a boundary around a "crystal layer" (rule of thumb: ~60% depth, after commitment, before formatting).
-- **Suffix replay** prepends the boundary row at the crystal layer and continues the prompt from there (with position/mask adjustment). This was far better than naive all-layer injection in mathdb measurements.
-- **Correctness conditions:** valid RoPE/position ids for the boundary slot; prompt shifted; attention mask includes boundary; inject at/after crystal layer only; norm matched.
+```
+L(θ) = − log P_gold(answer | prompt, h_L += b_θ(prompt))
+```
 
-Known risk (must be measured, not assumed): mathdb's oracle boundary test on GSM8K showed that even a correct-solution boundary did not reliably help, and real per-token K/V replay was exact while compressed boundary replay was not. This means the channel is promising but compression/consumption is the hard part. We therefore gate on causal logprob/benchmark deltas and keep K/V-prefix control measurements.
+Only the external predictor parameters (`θ` — or the SPSA-searched vector) are
+updated; the frozen model supplies the forward pass and the reward.
 
-## FigTree-style graph as external residual memory
+- **Sparse pass/fail is degenerate.** A sampled completion either passes or
+  fails, and almost every boundary perturbation leaves that unchanged — all-zero
+  reward, all-zero gradient. Empirically confirmed early on.
+- **Teacher-forced logprob is smooth.** The model computes
+  `Σ logsoftmax_logits[v_t]` over the gold continuation tokens. Logits vary
+  smoothly with the boundary, so every perturbation yields a scalar, comparable
+  reward — exactly what SPSA needs.
+- **Consumer-defined.** The objective is the downstream consumer's logprob
+  under the *same* injection used at test time: apply → measure → score. No
+  proxy targets (cosine distance to some captured state is a proxy, not the goal).
 
-Insights are stored as graph nodes (Figment-like records) with tensors:
+The server implementation (`/insights/logprob`) decodes prompt+continuation in
+one teacher-forced pass and returns the summed continuation logprob plus
+`n_scored`; the harness reports per-token means so different-length golds are
+comparable. Sanity anchors: " Paris" ≫ " London" for "The capital of France is".
 
-- **Node types:** `insight` (boundary), `trajectory` (full solve trace), `task/concept` tags.
-- **Edges:** `derived_from`, `supports_task`, `shortcut_for`, `near_duplicate_of`, `promoted_from`.
-- **Dedupe:** near-duplicate boundaries (cosine threshold + same model/layer/tags) are merged to prevent store bloat.
-- **Utility:** updated from real use (success/failure, steps saved). Retrieval ranks by relevance + utility.
-- **Selective replay:** only top-k relevant, high-utility insights are injected.
+## Multi-turn distillation into shortcut insights
 
-This gives an external memory that grows by *useful residual cues*, not by model weight edits.
+A first-class goal, not an afterthought: if a task is only solved after a
+repair loop (turn 1 fails → feedback → turn 2 succeeds), the *speedup* claim
+depends on compressing that trajectory.
 
-## Self-improvement loop (no weight updates)
+- **Record** every trajectory: turns, feedback, tokens, wall time, failure
+  modes, pivotal turn.
+- **Credit assignment:** the pivotal later turn contains the correction. The
+  *shortcut* objective trains the boundary from the **original prompt** to make
+  the accepted solution likely up front — `L_shortcut = −log P_gold(· | original
+  prompt, boundary)`.
+- **Promotion:** a shortcut candidate is promoted only on heldout improvement
+  (fewer turns/tokens *without* hurting pass rate), linked to its source
+  trajectory via a `shortcut_for` edge.
 
-1. Frozen model attempts C task (possibly multi-turn).
-2. Compile/tests score result; trajectory is logged.
-3. Successful trajectories (especially multi-turn) become training data.
-4. JEPA/head trains to predict boundaries that increase gold/accepted continuation likelihood.
-5. Promoted insights are registered in the graph.
-6. Future attempts retrieve/inject them.
+Note the discipline this imposes on reporting: a repair loop that reaches 100%
+in 2 turns is a **multi-turn** result. It is *not* a residual-insight gain and
+must never be presented as one. The residual-insight claim is strictly:
+single-turn stock vs single-turn with-boundary, same seeds, same binary.
 
-The frozen model stays fixed; only the external predictor and graph change.
+## Insight store as a simple energy model
 
-## Learning from multi-turn / looped solutions (shortcut distillation)
+The store computes, for each insight, a scalar quality estimate:
 
-A key requirement: if a solution is found only after many turns/loops, the system should learn *how* so next time is faster.
+```
+utility = (successes / uses) + 0.1 · mean_steps_saved
+```
 
-### Trajectory
-Record ordered turns: prompt prefix, response, tool/test feedback, token counts, wall time, insight IDs, success/failure, pivotal markers.
+Think of it as a crude, hand-built energy function over the insight graph:
+useful cues get low "energy" (high utility), unverified ones stay as
+candidates, near-duplicates merge. Honest scope: this is a heuristic scorebook,
+not a learned energy model — but it is the right scaffold: disjoint from the
+frozen model, auditable, and it gives retrieval a principled ranking signal.
 
-### Credit assignment
-- **Trajectory objective:** use pivotal late-turn continuations (the fix/synthesis) as targets conditioned on earlier prefixes.
-- **Shortcut objective (primary speed objective):** train a boundary from the *original prompt* to make the accepted short solution likely. This compresses the long search into an upfront cue.
+## Measurement discipline
 
-### Promotion
-Distill a shortcut insight, then evaluate on heldout similar tasks. Promote only if it reduces turns/loops/tokens/time without hurting pass rate. Link with `shortcut_for` edge to source trajectories.
-
-### Why this can speed up future solves
-The boundary can encode the "correction/synthesis" that the model originally discovered only after feedback. Injecting it up front moves probability mass toward the successful path earlier, reducing retries.
-
-## Measurement
-
-We measure both quality and efficiency:
-
-- completion/pass rate (compile+tests)
-- tokens-to-solution (in/out/total, mean/median)
-- turns/loops/model-calls to solution
-- wall-clock (total/model/compile-test)
-- success-only token/time
-- failure modes
-- insight-use rate and delta vs baseline
-
-A result counts as improvement only when reported with this full table.
+- **Single-turn stock vs single-turn insight** under identical conditions is
+  *the* comparison. Same task file, same prompts, same seeds, same binary, same
+  sampling params (`reasoning_effort="none"`, temperature 0.2, fixed seed).
+- Multi-seed averaging: several tasks sit near the decision boundary and flip
+  with the seed — single-seed numbers are anecdotes.
+- Report pass rate, tokens-to-solution, turns, wall time, and failure modes —
+  a lift claim only counts when stated with the full table.
+- Quantization sensitivity: we measure on the deployed Q3_XXS build — numerics
+  differ from fp16, so all numbers are tied to the exact server binary (the FA
+  kernel change altered numerics and invalidated earlier baselines; see
+  `RESULTS.md`).
 
 ## Limits / open questions
 
-- **Compression vs replay:** single boundary may be too lossy; multi-row or K/V-prefix may be needed (mathdb evidence).
-- **Causal gain is model/task dependent:** oracle/logprob tests must gate promotion.
-- **Composition:** multiple insights may interfere; start with top-1/top-k small.
-- **Multi-layer injection:** more expressive but riskier/harder to train.
-- **Quantization sensitivity:** Qwen4-35B IQ3_XXS may respond differently than fp16; measure on target.
-- **Generalization:** shortcut insight may overfit a task family; use heldout tasks and dedupe/utility.
-- **Attribution/licensing:** mathdb is AGPL-3.0-or-later; avoid verbatim code copying.
+- **Single vector capacity:** 2048 scalars at one layer may be too little for
+  complex corrections. Multi-layer or multi-vector injection is possible with
+  the same machinery but harder to train and compose.
+- **Causal gain is task/model dependent:** promotion must be gated by heldout
+  logprob/benchmark deltas, not training-set rewards.
+- **Composition:** multiple insights may interfere; start with top-1.
+- **Generalization:** shortcut insights can overfit a task family; dedupe,
+  utility decay, and heldout gates are the mitigations.
+- **Global apply:** one active boundary per server context means batch
+  treatment comparisons run serially (apply → sweep → clear).
+- **Attribution/licensing:** mathdb is AGPL-3.0-or-later; we reference ideas
+  and keep our code/experiments separate (see `ATTRIBUTION.md`).
 
 ## Originality note
 
-The trajectory-to-shortcut distilled residual cue for faster future solves is an original contribution of this project. The residual injection and through-model loss training signal are adapted from mathdb prior art (see `ATTRIBUTION.md`).
+The residual-boundary injection mechanism (llama.cpp control vectors) and the
+through-model logprob training signal are prior art we adapt from the mathdb
+work. The specific framing contributed here is the **trajectory-to-shortcut
+distillation loop** for code tasks: learn an external boundary from multi-turn
+repair traces so the frozen model solves similar tasks in fewer turns, with
+promotion gated only on heldout measurement. See `ATTRIBUTION.md` for the full
+crediting and what remains borrowed vs. original.

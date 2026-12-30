@@ -1,85 +1,90 @@
-# Residual injection overlay — status (verified on gfx906 hardware)
+# Residual injection overlay — status (verified on gfx906)
 
-## WORKING — crystal-layer residual injection via control vectors
+## Current: WORKING — control-vector boundary + dense logprob reward
 
-llama.cpp already implements per-layer residual injection as **control vectors**
-(`llama_adapter_cvec`): each layer L has a residual tensor `h_L <- h_L + v_L`
-added via `ggml_add` (`build_cvec`). Our patch exposes this as an insight API.
+llama.cpp already implements per-layer residual injection as **control
+vectors** (`llama_adapter_cvec`): each layer L gets `h_L ← h_L + v_L` via
+`ggml_add` in the graph build. Our overlay exposes that machinery as an HTTP
+insight API and adds a teacher-forced logprob task for training. Canonical
+combined patch: **`insight-v2.diff`** (apply scripts: `patch_cvec.py` then
+`patch_logprob_task.py`; registry header: `server-insight.h`).
 
 ### Endpoints (live, verified)
-- `GET /insights/capabilities` -> `{n_layer, n_embd, crystal_layer_default, ...}`
-  (measured: n_layer=40, n_embd=2048, crystal=24)
-- `POST /insights/register` -> store `{insight_id, layer, vector_b64}`
-- `POST /insights/apply` -> apply an insight at layer L (builds the flat
-  per-layer cvec buffer and calls `llama_set_adapter_cvec(ctx, flat, n_embd*n_layer, n_embd, L, L)`)
-- `POST /insights/clear` -> `llama_set_adapter_cvec(ctx, nullptr, ...)` (baseline)
+
+- `GET /insights/capabilities` → measured `n_layer=40`, `n_embd=2048`,
+  `crystal_layer_default=24`, supports `["register","apply","clear","logprob"]`.
+- `POST /insights/register` `{insight_id, layer?, vector_b64}` → `{ok, insight_id, dim}`.
+- `POST /insights/apply` `{insight_id}` or `{vector_b64, layer}` → builds the
+  flat per-layer cvec buffer and calls
+  `llama_set_adapter_cvec(ctx, flat, n_embd*n_layer, n_embd, L, L)`.
+- `POST /insights/clear` `{}` → `llama_set_adapter_cvec(ctx, nullptr, …)` (baseline).
+- `POST /insights/logprob` `{pairs:[{prompt, continuation}, …]}` →
+  `{logprobs:[{index, logprob, n_scored}, …]}` (summed logsoftmax over the
+  continuation tokens under the applied boundary).
 
 ### Verified behavior
-- **Zero-vector insight == baseline output (bit-identical under greedy)** — non-destructive gate PASSED.
-- **Non-zero insight steers the model** — measured next-token logprob change
-  (-1.5640 -> -5.0404) and greedy token change after applying a random vector at layer 24.
-- Run with `--no-mtp` (control-vector + embd paths conflict with MTP spec decode).
 
-### Why this is the correct fix
-Earlier batch-layer embd-prefix injection failed because llama.cpp rejects mixed
+- **Zero-vector insight == baseline** (bit-identical greedy) — non-destructive
+  gate PASSED (apply-zero and clear both verified).
+- **Non-zero insight steers the model** — random vector at layer 24: next-token
+  logprob −1.5640 → −5.0404, greedy token changed.
+- **Logprob endpoint correct** — " Paris" ≈ −1.09 vs " London" ≈ −6.91 for
+  "The capital of France is"; `n_scored` matches the continuation token count
+  exactly; zero-cvec == baseline on this channel too.
+- Server runs with `--no-mtp` (control-vector + MTP spec decode conflict).
+
+### Why control vectors (and not the v1 approach)
+
+The earlier embedding-prefix design (v1) failed because llama.cpp rejects mixed
 embd+token batches and the embd-input path is wired for vision tokens only.
-The control-vector mechanism injects mid-network (the actual crystal layer), so
-it avoids both constraints and matches the mathdb/LARQL residual approach.
+Control vectors inject mid-network at the actual crystal layer, avoiding both
+constraints and matching the mathdb/LARQL residual approach. v1 is superseded:
+see `insight_v1_reference.md`.
 
-### Key implementation note (the gotcha)
-`llama_adapter_cvec::apply` expects a FLAT buffer of `n_embd * n_layer` floats,
-with data for layer L at offset `(L-1)*n_embd` (layer 0 has no tensor). Passing a
-bare `n_embd` vector silently lands on layer 1. The apply endpoint builds the
-correct zeroed flat buffer with the vector placed at the target layer.
+### Key implementation gotchas (the ones that cost days)
+
+1. **Flat cvec buffer.** `llama_adapter_cvec::apply` expects a FLAT
+   `n_embd · n_layer` float buffer, data for layer L at offset `(L−1)·n_embd`
+   (layer 0 has no tensor). Passing a bare `n_embd` vector silently lands on
+   layer 1. The apply handler builds the correct zeroed flat buffer.
+2. **Logprob task dispatch.** Every task type needs a case in
+   `process_single_task()` (server-context.cpp) or it is **silently dropped**
+   and the handler blocks forever in `wait_for_all`. Added
+   `case SERVER_TASK_TYPE_LOGPROB:` alongside the embedding/rerank cases.
+3. **Output limits.** Chat servers cap logits outputs at `n_parallel` via
+   `server_output_limits()`. The logprob task requests one logits row per
+   scored token, so the limit was raised: `result.total` bumped to
+   `FIGTREE_LOGPROB_MAX_OUTPUTS = 512` (~310 MB worst-case logits reserve;
+   measured VRAM headroom ~1.85 GB, fine), and logits are flagged ONLY at
+   continuation positions (`batch.set_output` in the prompt-done block),
+   mirroring the `label_pos` decision pattern. LOGPROB deliberately does NOT
+   set `need_embd()`.
+4. **No GPU work in handler threads.** A raw `llama_process`/`llama_synchronize`
+   in an httplib handler thread crashes the server. The logprob path is a
+   proper task on the main loop (handler tokenizes + posts task; slot pipeline
+   decodes; `send_logprob()` reads `llama_get_logits_ith` at
+   `SLOT_STATE_DONE_PROMPT` and replies).
+5. **FA kernel numerics.** The server warned
+   `no FlashAttention vector kernel compiled for K/V types q8_0-q5_0`
+   (launcher uses `-ctk q8_0 -ctv q5_0`) and fell back to f16 K/V conversion —
+   slower AND different numerics. Fixed by reconfiguring `GGML_CUDA_FA_QUANTS`
+   to include `q8_0-q5_0` (the fork compiles one `fattn-vec-instance-<K>-<V>.cu`
+   per pair). **All baselines predating this rebuild are superseded** — the
+   authoritative 5-seed baseline was measured on the rebuilt binary.
+6. **Continuation length.** Guarded to 1..480 tokens per continuation
+   (limit 512 rows minus prompt/headroom). Measured max gold continuation on
+   hard15 = 456 tokens (hard06_word_freq).
 
 ## Files
-- `server/patch/insight-v1.patch` — full git diff against pinned furnace commit.
+
+- `server/patch/insight-v2.diff` — canonical combined diff (endpoints + logprob task).
+- `server/patch/patch_cvec.py` — applies the control-vector overlay.
+- `server/patch/patch_logprob_task.py` — applies the logprob task on top.
 - `server/patch/server-insight.h` — insight registry header (drop into tools/server/).
+- `server/patch/insight-v1.patch`, `insight_v1_reference.md` — superseded v1 (embd-prefix).
 
 ## Next (learning loop)
-- Python learner: train the insight vector (control vector) to maximize gold
-  continuation logprob / pass rate on train split, then re-benchmark heldout.
 
-## Update: dense reward (`/insights/logprob`)
-- Attempted teacher-forced logprob via a raw forward pass in the HTTP handler.
-- **Crashes the server**: a raw `llama_process`/`llama_synchronize` on the handler thread is
-  not thread-safe in this fork (crash in httplib thread-pool worker). Not committed.
-- Correct approach: run it on the main loop as a dedicated task type
-  (`SERVER_TASK_TYPE_LOGPROB`), mirroring the embedding/LoRA task plumbing
-  (`post_embeddings` -> `SERVER_TASK_TYPE_EMBEDDING` -> slot decode -> read logits via
-  `llama_get_logits_ith`), and return the summed logsoftmax over continuation tokens.
-
-## Update: FA vector kernel + dense reward endpoint
-- **FA quants fix:** server warns `no FlashAttention vector kernel compiled for K/V types
-  q8_0-q5_0, converting K and V to f16 instead (slow)`. The launcher uses `-ctk q8_0
-  -ctv q5_0`. Fixed by reconfiguring `GGML_CUDA_FA_QUANTS="q8_0-q5_0;q8_0-q8_0;q4_0-q4_0;
-  f16-f16;bf16-bf16;f8_e4m3-f8_e4m3"` (fork compiles one `fattn-vec-instance-<K>-<V>.cu`
-  per pair). **Numerics change -> all baselines must be redone after the rebuild.**
-- **`/insights/logprob` implemented as a main-loop task** (`SERVER_TASK_TYPE_LOGPROB`),
-  mirroring the embedding/decision path: handler tokenizes prompt+continuation, posts a
-  task, the slot pipeline decodes the full sequence (output flag on every prompt token via
-  `need_embd()`), and at `SLOT_STATE_DONE_PROMPT` `send_logprob()` reads
-  `llama_get_logits_ith(ctx, i)` per position, sums logsoftmax over the continuation
-  tokens, and posts `server_task_result_logprob` back. No handler-thread GPU calls.
-- Files touched: `tools/server/{server-task.h,server-task.cpp,server-context.h,
-  server-context.cpp,server.cpp}`. Applied by `patch_logprob_task.py` on top of the
-  cvec overlay.
-
-## Update: logprob endpoint working (v2) + FA kernel
-- **FA kernel:** `GGML_CUDA_FA_QUANTS` reconfigured to include `q8_0-q5_0` (launcher uses
-  `-ctk q8_0 -ctv q5_0`). No more f16 K/V fallback warning. Numerics changed -> baselines redone.
-- **`/insights/logprob` verified working.** Two failure classes were found and fixed:
-  1. Missing `case SERVER_TASK_TYPE_LOGPROB:` in `process_single_task()` (server-context.cpp)
-     -> the task was silently dropped and the handler blocked forever in `wait_for_all`.
-  2. `GGML_ASSERT(n_outputs_max <= cparams.n_outputs_max)` crash: chat servers cap logits
-     outputs at `n_parallel` (3) via `server_output_limits()`; the task requests one row per
-     scored token. Fixed by bumping `result.total` to `FIGTREE_LOGPROB_MAX_OUTPUTS = 512`
-     (~310 MB worst-case logits reserve; measured VRAM headroom ~1.85 GB, OK) and by
-     flagging logits ONLY at continuation positions (`batch.set_output()` in the
-     prompt-done block, mirroring the decision `label_pos` pattern) instead of every token.
-- LOGPROB does NOT set `need_embd()` (that would flag every token and pull embeddings).
-- Handler guards: continuation must tokenize to 1..480 tokens. Measured max gold
-  continuation on hard15 = 456 tokens (hard06_word_freq).
-- Canonical patches: `server/patch/insight-v2.diff` (full tree diff),
-  `patch_cvec.py` + `patch_logprob_task.py` (reproducible application scripts),
-  `server-insight.h` (registry header).
+- Python learner: train the boundary (control vector) against the dense reward
+  (`/insights/logprob` gold-continuation score, `insight/learn.py --reward dense`)
+  on the stable failure set, then re-benchmark heldout — **in progress**.

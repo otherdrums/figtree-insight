@@ -1,75 +1,140 @@
 # figtree-insight — handoff / current state
 
+Use this to resume work (including after context compaction). Ground truth
+below; operational machine details live in `server/HANDOFF.local.md`
+(gitignored, never commit).
+
 ## Goal (one line)
-Frozen Qwen4-35B (Radeon VII) + a small external predictor (control host) that injects a
-**residual boundary** at the crystal layer to improve C-task pass rate and reduce turns-to-solution,
-without ever updating model weights.
 
-## The one experiment that matters (not yet run)
-- **Stock baseline:** Qwen4-35B Q3_XXS, single turn, no insight, seed=42, reasoning_effort=none
-  on `hard15` = **73.3% (11/15)**. Failing: hard05 (wrong output), hard11 (compile), hard12
-  (wrong output), hard14 (compile).
-- **Treatment (the goal):** same harness/seed/conditions, single turn, but with a **learned
-  residual boundary** injected at layer 24. Target: solve those 4 tasks in 1 turn.
-- (The multi-turn repair loop reaching 100% in ~2 turns is a *separate* harness capability, not
-  the residual-insight result. Don't conflate them.)
+Frozen Qwen4-35B-A3B (Q3_XXS, Radeon VII server) + a small external
+predictor/learner (control host, Quadro T1000) that injects a **residual
+boundary** (control vector at the crystal layer, default 24 of 40, n_embd 2048)
+to improve single-turn C-task pass rate and reduce turns-to-solution — without
+ever updating model weights.
 
-## What is DONE and VERIFIED
-1. **Residual injection works.** `server/patch/insight-v1.patch` exposes
-   `/insights/{capabilities,register,apply,clear}` via llama.cpp **control vectors**
-   (`llama_adapter_cvec` — per-layer residual `h_L <- h_L + v`, already in llama.cpp).
-   Verified: **zero-vector == baseline** (bit-identical greedy), **non-zero steers logits**
-   (next-token logprob -1.56 -> -5.04, token changed).
-2. Model facts: n_layer=40, n_embd=2048, crystal_layer_default=24 (0.6*40).
-3. **Thinking-mode bug fixed** (critical): Qwen4 is a reasoning model; by default it burns the
-   token budget on `reasoning_content` and returns empty `content`. Bench harness now sends
-   `reasoning_effort: "none"` + `seed: 42` (deterministic).
-4. torch JEPA (`insight/jepa.py`) + SPSA learner (`insight/learn.py`) + client
-   (`insight/client.py`), insight store (`insight/store.py`), bench harness (`bench/`).
+## The one experiment that matters (NOT yet run)
 
-## Key technical gotchas (do NOT rediscover)
-- **MTP conflict:** run the patched server with `--no-mtp`; `--spec-type draft-mtp` + embd
-  throws `unsupported batch.has_embd + spec`.
-- **Control-vector flat buffer:** `llama_set_adapter_cvec(ctx, data, len, n_embd, L0, L1)` wants
-  a FLAT `n_embd * n_layer` buffer, layer L at offset `(L-1)*n_embd`. A bare n_embd vector
-  silently lands on layer 1. `data==nullptr` clears.
-- **logprob in a handler thread crashes the server.** DONE: `/insights/logprob` is implemented
-  as `SERVER_TASK_TYPE_LOGPROB` on the main loop (mirrors the embedding path; reads logits at
-  `SLOT_STATE_DONE_PROMPT` via `llama_get_logits_ith`). Two extra gotchas found on the way:
-  1. Every task type needs a case in `process_single_task()` (server-context.cpp) or it is
-     silently dropped and the handler blocks forever in `wait_for_all`.
-  2. Chat servers cap logits outputs at `n_parallel` via `server_output_limits()`
-     (`n_outputs_max`). The task requests one output per scored token, so the limit was
-     bumped to 512 (`FIGTREE_LOGPROB_MAX_OUTPUTS`) and logits are flagged ONLY at
-     continuation positions (`batch.set_output` in the prompt-done block).
-  3. `GGML_CUDA_FA_QUANTS` must include `q8_0-q5_0` (launcher uses `-ctk q8_0 -ctv q5_0`) or
-     FlashAttention falls back to f16 K/V conversion (slow + different numerics).
-- **Batch-layer embd-prefix injection is a dead end** (mixed embd+token batches rejected;
-  embd-input is vision-only). Control vectors are the correct mechanism.
-- **Seed-dependent variance:** hard05/09/11/12/14 flip pass/fail with the seed. Always compare
-  same-seed runs; use seed=42. A rigorous lift claim needs multi-seed averaging.
-- torch is CPU-only here (T1000 is sm_75/Turing; modern CUDA torch wheels don't ship sm_75).
+**Stock vs treatment, single turn, 5 seeds, identical conditions.**
 
-## Repo layout
-- `server/patch/insight-v1.patch` — the working overlay (apply/clear/capabilities/register).
-- `server/patch/server-insight.h` — insight registry header.
-- `server/patch/STATUS.md` — detailed injection findings.
-- `bench/` — C-task runner (compile+test, full stats, JSON/MD/CSV), `data/tasks/hard15.jsonl`.
-- `insight/` — client, store, learn (SPSA), jepa (torch REINFORCE).
-- `results/` — sanitized sample results; raw runs in `results/runs/` (gitignored).
-- Docs: `README.md`, `ARCHITECTURE.md`, `THEORY.md`, `ATTRIBUTION.md`, `DATA.md`, `DEMO.md`, `RESULTS.md`.
+- Stock baseline (done, authoritative): hard15, 5 seeds
+  730608542/710864062/859516007/242281076/988695348, single turn,
+  `reasoning_effort="none"`, temp 0.2 → **mean 70.7%** (73.3/73.3/66.7/66.7/73.3).
+  Per-task matrix and failure modes: `RESULTS.md`. Raw:
+  `results/runs/baseline-hard15-t1-5seed/` (gitignored).
+- Treatment: same sweep with a **learned boundary** applied via
+  `/insights/apply`. **Has not been completed — no lift is claimed.**
+- The comparison that matters is that single-turn delta. Multi-turn repair
+  results (e.g. t4 recovery to 100%) are a *different* capability and must
+  never be presented as residual-insight gains.
 
-## Next steps (in order)
-1. ~~Implement `/insights/logprob` as a task type on the main loop~~ DONE and verified
-   (Paris -1.09 vs London -6.91; n_scored == token count; zero-cvec == baseline).
-2. 5-seed stock baseline (`bench.cli sweep`, seeds 730608542,710864062,859516007,242281076,
-   988695348) — running now; identifies the stable failure set for training.
-3. Train a boundary (dense-reward SPSA, `insight/learn.py --reward dense`) on the stable
-   failures using the gold-solution logprob as reward.
-4. 5-seed treatment sweep (same binary, same seeds, boundary applied via `/insights/apply`)
-   vs the stock sweep — the clean single-turn comparison.
-5. Optionally validate patched-no-insight == unpatched-stock at the benchmark level (should be
-   bit-identical by construction — patch is additive; zero-cvec == baseline already shown).
+## DONE and VERIFIED
+
+1. **Residual injection works.** Overlay endpoints
+   `/insights/{capabilities,register,apply,clear}` via llama.cpp **control
+   vectors** (`llama_adapter_cvec`, per-layer residual `h_L += v`). Verified:
+   zero-vector == baseline bit-identical (greedy); a random non-zero vector at
+   layer 24 moves the next-token logprob (−1.56 → −5.04) and flips the token.
+2. **Dense reward works.** `/insights/logprob`
+   `{pairs:[{prompt,continuation}]}` → summed teacher-forced logsoftmax over the
+   continuation, under the currently **applied** boundary. Anchors:
+   " Paris" ≈ −1.09 vs " London" ≈ −6.91 for "The capital of France is";
+   `n_scored` == continuation token count; zero-cvec == baseline confirmed.
+3. Model facts: n_layer=40, n_embd=2048, crystal_layer_default=24 (= round(0.6·40)).
+4. **Thinking-mode bug fixed (critical).** Qwen4 is a reasoning model; without
+   `reasoning_effort: "none"` it burns the token budget on `reasoning_content`
+   and returns empty content (that was the "60% baseline" era). Harness always
+   sends `reasoning_effort="none"` + fixed seed, temp 0.2.
+5. **Cool, verified machinery:**
+   - `insight/learn.py` — SPSA on the dense reward (`--reward dense`, default;
+     apply ±delta vector → logprob → gradient step, norm-capped; `--log` for
+     per-iteration JSONL).
+   - `insight/jepa.py` — n-gram-hash → MLP → boundary predictor, REINFORCE,
+     `--device cuda` (GPU-aware).
+   - `insight/collect.py` + `insight/surrogate.py` — harvest (task, boundary,
+     reward) samples; fit a local reward surrogate (built, not yet trained).
+   - `insight/pretrain.py` — BYOL-style encoder pretrain, local on the Quadro
+     (runs; collapses on 15 tasks — demo only).
+   - `insight/client.py` — matches the live server API exactly.
+   - `insight/store.py` — SQLite store + tensors, dedupe, utility.
+   - `bench/` — runner/sweep/validate/report; sweeps emit per-task matrices.
+   - `scripts/run_treatment.py` — the treatment arm: apply boundary,
+     5-seed suite, stock-vs-treatment delta table (built, unused yet).
+   - `scripts/record_exp.py` + `results/experiments.jsonl` + `results/INDEX.md`
+     — the experiment notebook.
+6. Control host now has CUDA torch on the Quadro (torch 2.16.0+cu132; PyTorch
+   CUDA 13.x still supports Turing sm_75 — only Maxwell/Pascal/Volta dropped),
+   so `insight/jepa.py --device cuda` trains on the GPU.
+
+## DON'T rediscover — key gotchas
+
+- **`--no-mtp`**: the patched server must run with MTP spec decode disabled
+  (embd/control-vector paths conflict with it).
+- **FA kernel numerics**: `GGML_CUDA_FA_QUANTS` must include `q8_0-q5_0`
+  (launcher `-ctk q8_0 -ctv q5_0`), else FlashAttention falls back to f16 K/V —
+  slower AND different numerics. The 5-seed baseline above is on the *final*
+  binary with the kernel; everything measured before is superseded.
+- **Cvec flat buffer**: `llama_set_adapter_cvec` wants an `n_embd · n_layer`
+  flat buffer, layer L at offset `(L−1)·n_embd`; a bare `n_embd` vector
+  silently lands on layer 1. `nullptr` clears. The apply handler builds this.
+- **Logprob task**: must have a case in `process_single_task()` or it is
+  silently dropped and the handler blocks forever; logits outputs are capped by
+  `server_output_limits()` (n_parallel) — patch raises to 512
+  (`FIGTREE_LOGPROB_MAX_OUTPUTS`) and flags logits ONLY at continuation positions.
+  Continuations capped at 480 tokens (hard15 gold max = 456, hard06_word_freq).
+- **Boundary is global server state**: one active cvec per server context.
+  Treat → apply, sweep, clear. (The bench client's `insight_ids` chat fields are
+  bookkeeping only; steering comes from the applied boundary.)
+- **Sparse reward is degenerate** (zero gradient on all-fail tasks). Always
+  use the dense logprob reward for SPSA. `insight/jepa.py` still uses sparse —
+  moving it to dense is pending work.
+- **Seed variance is real**: several tasks flip per seed. Always 5-seed
+  sweeps and same-seed comparisons; single-seed numbers are anecdotes.
+- `insight/trainer.py` is **stale** (predates the live client API — its
+  `register_insight`/`props` calls don't exist in `client.py`). The active
+  learner paths are `insight/learn.py` and `insight/jepa.py`. Don't wire docs
+  or scripts to `trainer.py` without first syncing it to the client.
+- Repo files: patches live in `server/patch/`; the patched source tree and
+  builds are **outside this repo** (see `server/HANDOFF.local.md`).
+
+## Pending work, in order
+
+1. **Train a boundary** (in progress): `insight/learn.py --reward dense` on
+   `--train-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn`
+   (the stable failures). Heldout ≈ everything else.
+2. **Run the 5-seed treatment sweep** via `scripts/run_treatment.py`
+   (`--boundary <trained .npy> --stock-dir results/runs/baseline-hard15-t1-5seed`;
+   same seeds, same binary). Record the delta table in `RESULTS.md` and the
+   notebook (`scripts/record_exp.py`) — this is the headline.
+3. **JEPA on the dense reward** — replace the REINFORCE sparse loop in
+   `insight/jepa.py` with apply→logprob scoring (reuse `learn.py`'s
+   `reward_dense`), then train on the Quadro GPU.
+4. **Feed the reward surrogate** — use `insight/collect.py` to harvest samples
+   (run when the inference box is idle), fit with `insight/surrogate.py`, and
+   point SPSA's gradient estimates at it.
+5. Optional cross-check worth having: patched-no-insight vs stock at the
+   benchmark level (should be bit-identical by construction; zero-cvec ==
+   baseline already shown).
+6. Shortcut distillation (`shortcut_for` edges + training from multi-turn
+   success trajectories) after a single-turn gain lands.
+
+## Repo layout (quick map)
+
+- `server/patch/insight-v2.diff` — canonical combined overlay diff
+  (cvec endpoints + logprob task). `patch_cvec.py` + `patch_logprob_task.py` —
+  reproducible application scripts. `STATUS.md` — patch-level findings.
+- `server/patch/insight-v1.patch` — v1 (embd-prefix) overlay; **superseded**
+  (see `insight_v1_reference.md`).
+- `bench/` — runner/sweep/validate/reports. `data/tasks/hard15.jsonl` — suite.
+- `insight/` — client, learn (SPSA), jepa (predictor), collect + surrogate
+  (reward model), pretrain (BYOL), store, schema.
+- `scripts/` — `run_treatment.py` (treatment arm), `record_exp.py` (notebook).
+- `results/runs/` — raw runs (gitignored); `results/experiments.jsonl` +
+  `results/INDEX.md` — the committed experiment notebook; `results/sample-*/` —
+  sanitized historical-era summaries.
+- Docs: `README`, `ARCHITECTURE`, `THEORY`, `DATA`, `RESULTS`, `DEMO`,
+  `ATTRIBUTION`, this file.
 
 ## Operational details
-See `server/HANDOFF.local.md` (gitignored) for IPs, paths, and the exact server launch command.
+
+See `server/HANDOFF.local.md` (gitignored) for endpoints, paths, and the exact
+server launch/rebuild commands. Never commit those details.

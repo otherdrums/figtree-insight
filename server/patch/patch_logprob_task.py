@@ -1,58 +1,77 @@
 # patch_logprob_task.py - add SERVER_TASK_TYPE_LOGPROB (dense teacher-forced reward)
 # applies to the already-patched tree (insight overlay present)
 
-ROOT = '/tmp/opencode/figtree-furnace-build'
+ROOT = "/tmp/opencode/figtree-furnace-build"
 
 # ---------- 1) tools/server/server-task.h ----------
-p = open(f'{ROOT}/tools/server/server-task.h').read()
+p = open(f"{ROOT}/tools/server/server-task.h").read()
 
-a = '    SERVER_TASK_TYPE_EMBEDDING,\n    SERVER_TASK_TYPE_RERANK,'
+a = "    SERVER_TASK_TYPE_EMBEDDING,\n    SERVER_TASK_TYPE_RERANK,"
 assert a in p
-p = p.replace(a, '    SERVER_TASK_TYPE_EMBEDDING,\n    SERVER_TASK_TYPE_LOGPROB,\n    SERVER_TASK_TYPE_RERANK,', 1)
+p = p.replace(
+    a,
+    "    SERVER_TASK_TYPE_EMBEDDING,\n    SERVER_TASK_TYPE_LOGPROB,\n    SERVER_TASK_TYPE_RERANK,",
+    1,
+)
 
-b = '''    // used by SERVER_TASK_TYPE_SET_LORA
+b = """    // used by SERVER_TASK_TYPE_SET_LORA
     std::map<int, float> set_lora; // mapping adapter ID -> scale
-'''
+"""
 assert b in p
-p = p.replace(b, b + '''
+p = p.replace(
+    b,
+    b
+    + """
     // used by SERVER_TASK_TYPE_LOGPROB: continuation starts at this prompt index
     int32_t logprob_n_prefix = -1;
-''', 1)
+""",
+    1,
+)
 
-c = '''            case SERVER_TASK_TYPE_EMBEDDING:
+c = """            case SERVER_TASK_TYPE_EMBEDDING:
             case SERVER_TASK_TYPE_RERANK:
                 return true;
-'''
+"""
 assert c in p
 # NOTE: LOGPROB deliberately does NOT set need_embd(); it flags logits only at
 # the continuation positions via set_output in the prompt-done block (server-context.cpp).
 
-d = '''            case SERVER_TASK_TYPE_COMPLETION:
+d = """            case SERVER_TASK_TYPE_COMPLETION:
             case SERVER_TASK_TYPE_INFILL:
             case SERVER_TASK_TYPE_TRANSCRIBE_RT:
                 return true;
-'''
+"""
 assert d in p
-p = p.replace(d, '''            case SERVER_TASK_TYPE_COMPLETION:
+p = p.replace(
+    d,
+    """            case SERVER_TASK_TYPE_COMPLETION:
             case SERVER_TASK_TYPE_INFILL:
             case SERVER_TASK_TYPE_LOGPROB:
             case SERVER_TASK_TYPE_TRANSCRIBE_RT:
                 return true;
-''', 1)
+""",
+    1,
+)
 
-e = '''    bool is_stateless() const {
+e = """    bool is_stateless() const {
         return type == SERVER_TASK_TYPE_EMBEDDING || type == SERVER_TASK_TYPE_RERANK;
     }
-'''
+"""
 assert e in p
-p = p.replace(e, '''    bool is_stateless() const {
+p = p.replace(
+    e,
+    """    bool is_stateless() const {
         return type == SERVER_TASK_TYPE_EMBEDDING || type == SERVER_TASK_TYPE_LOGPROB || type == SERVER_TASK_TYPE_RERANK;
     }
-''', 1)
+""",
+    1,
+)
 
-f = '''struct server_task_result_embd : server_task_result {'''
+f = """struct server_task_result_embd : server_task_result {"""
 assert f in p
-p = p.replace(f, '''// teacher-forced logprob of a continuation (dense insight reward)
+p = p.replace(
+    f,
+    """// teacher-forced logprob of a continuation (dense insight reward)
 struct server_task_result_logprob : server_task_result {
     double  logprob  = 0.0;
     int32_t n_scored = 0;
@@ -61,22 +80,27 @@ struct server_task_result_logprob : server_task_result {
     virtual json to_json() override;
 };
 
-struct server_task_result_embd : server_task_result {''', 1)
+struct server_task_result_embd : server_task_result {""",
+    1,
+)
 
-open(f'{ROOT}/tools/server/server-task.h', 'w').write(p)
+open(f"{ROOT}/tools/server/server-task.h", "w").write(p)
 
 # ---------- 2) tools/server/server-task.cpp ----------
-p = open(f'{ROOT}/tools/server/server-task.cpp').read()
-g = '''json server_task_result_rerank::to_json() {
+p = open(f"{ROOT}/tools/server/server-task.cpp").read()
+g = """json server_task_result_rerank::to_json() {
     return json {
         {"index",            index},
         {"score",            score},
         {"tokens_evaluated", n_tokens},
     };
 }
-'''
+"""
 assert g in p
-p = p.replace(g, g + '''
+p = p.replace(
+    g,
+    g
+    + """
 //
 // server_task_result_logprob
 //
@@ -87,35 +111,43 @@ json server_task_result_logprob::to_json() {
         {"n_scored", n_scored},
     };
 }
-''', 1)
-open(f'{ROOT}/tools/server/server-task.cpp', 'w').write(p)
+""",
+    1,
+)
+open(f"{ROOT}/tools/server/server-task.cpp", "w").write(p)
 
 # ---------- 3) tools/server/server-context.h ----------
-p = open(f'{ROOT}/tools/server/server-context.h').read()
-h = '''    server_http_context::handler_t post_insight_apply;
+p = open(f"{ROOT}/tools/server/server-context.h").read()
+h = """    server_http_context::handler_t post_insight_apply;
     server_http_context::handler_t post_insight_clear;
-'''
+"""
 assert h in p
-p = p.replace(h, h + '    server_http_context::handler_t post_insight_logprob;\n', 1)
-open(f'{ROOT}/tools/server/server-context.h', 'w').write(p)
+p = p.replace(h, h + "    server_http_context::handler_t post_insight_logprob;\n", 1)
+open(f"{ROOT}/tools/server/server-context.h", "w").write(p)
 
 # ---------- 4) tools/server/server-context.cpp ----------
-p = open(f'{ROOT}/tools/server/server-context.cpp').read()
+p = open(f"{ROOT}/tools/server/server-context.cpp").read()
 
 # 4a) output-limit constant + bump (logprob needs one logits row per scored token)
-aa = 'static common_speculative_output_limits server_output_limits(const common_params & params) {'
+aa = "static common_speculative_output_limits server_output_limits(const common_params & params) {"
 assert aa in p
-p = p.replace(aa, '''// figtree-insight: max logits rows the /insights/logprob task may request
+p = p.replace(
+    aa,
+    """// figtree-insight: max logits rows the /insights/logprob task may request
 constexpr int32_t FIGTREE_LOGPROB_MAX_OUTPUTS = 512;
 
-static common_speculative_output_limits server_output_limits(const common_params & params) {''', 1)
+static common_speculative_output_limits server_output_limits(const common_params & params) {""",
+    1,
+)
 
-ab = '''    result.total   = std::max<int32_t>(1, result.total);
+ab = """    result.total   = std::max<int32_t>(1, result.total);
     result.per_seq = std::max<int32_t>(1, result.per_seq);
     return result;
-}'''
+}"""
 assert ab in p
-p = p.replace(ab, '''    result.total   = std::max<int32_t>(1, result.total);
+p = p.replace(
+    ab,
+    """    result.total   = std::max<int32_t>(1, result.total);
     result.per_seq = std::max<int32_t>(1, result.per_seq);
 
     // figtree-insight: /insights/logprob scores a teacher-forced continuation,
@@ -123,28 +155,37 @@ p = p.replace(ab, '''    result.total   = std::max<int32_t>(1, result.total);
     result.total = std::max<int32_t>(result.total, FIGTREE_LOGPROB_MAX_OUTPUTS);
 
     return result;
-}''', 1)
+}""",
+    1,
+)
 
 # 4b) slot-launch dispatch in process_single_task (missing case => task dropped)
-ac = '''            case SERVER_TASK_TYPE_EMBEDDING:
+ac = """            case SERVER_TASK_TYPE_EMBEDDING:
             case SERVER_TASK_TYPE_RERANK:
             case SERVER_TASK_TYPE_TTS:
-            case SERVER_TASK_TYPE_DECISION:'''
+            case SERVER_TASK_TYPE_DECISION:"""
 assert ac in p
-p = p.replace(ac, '''            case SERVER_TASK_TYPE_EMBEDDING:
+p = p.replace(
+    ac,
+    """            case SERVER_TASK_TYPE_EMBEDDING:
             case SERVER_TASK_TYPE_LOGPROB:
             case SERVER_TASK_TYPE_RERANK:
             case SERVER_TASK_TYPE_TTS:
-            case SERVER_TASK_TYPE_DECISION:''', 1)
+            case SERVER_TASK_TYPE_DECISION:""",
+    1,
+)
 
 # 4c) flag logits only at the continuation positions (prompt-done block)
-ad = '''                        // and at the answer of each packed question
+ad = """                        // and at the answer of each packed question
                         for (const int32_t pos : slot.task->decision.label_pos) {
                             batch.set_output(batch.size() - slot.task->n_tokens() + pos, true);
                         }
-'''
+"""
 assert ad in p
-p = p.replace(ad, ad + '''
+p = p.replace(
+    ad,
+    ad
+    + """
                         // figtree-insight: logits only for the continuation positions
                         if (slot.task->type == SERVER_TASK_TYPE_LOGPROB) {
                             const int n_prefix = slot.task->logprob_n_prefix;
@@ -158,19 +199,21 @@ p = p.replace(ad, ad + '''
                                 }
                             }
                         }
-''', 1)
+""",
+    1,
+)
 
-open(f'{ROOT}/tools/server/server-context.cpp', 'w').write(p)
+open(f"{ROOT}/tools/server/server-context.cpp", "w").write(p)
 
 # 4a) send_logprob after send_embedding
-i = '''        SLT_DBG(slot, "%s", "sending embeddings\\n");
+i = """        SLT_DBG(slot, "%s", "sending embeddings\\n");
 
         queue_results.send(std::move(res));
     }
 
-    void send_decision(const server_slot & slot, const common_batch & batch, int32_t i_batch) {'''
+    void send_decision(const server_slot & slot, const common_batch & batch, int32_t i_batch) {"""
 assert i in p
-send_logprob = '''        SLT_DBG(slot, "%s", "sending embeddings\\n");
+send_logprob = """        SLT_DBG(slot, "%s", "sending embeddings\\n");
 
         queue_results.send(std::move(res));
     }
@@ -226,36 +269,41 @@ send_logprob = '''        SLT_DBG(slot, "%s", "sending embeddings\\n");
         queue_results.send(std::move(res));
     }
 
-    void send_decision(const server_slot & slot, const common_batch & batch, int32_t i_batch) {'''
+    void send_decision(const server_slot & slot, const common_batch & batch, int32_t i_batch) {"""
 p = p.replace(i, send_logprob, 1)
 
 # 4b) DONE_PROMPT dispatch
-j = '''                if (slot.task->type == SERVER_TASK_TYPE_RERANK) {
+j = """                if (slot.task->type == SERVER_TASK_TYPE_RERANK) {
                     send_rerank(slot, batch.view);
                     slot.release();
                     slot.i_batch = -1;
                     return;
                 }
-'''
+"""
 assert j in p
-p = p.replace(j, j + '''                if (slot.task->type == SERVER_TASK_TYPE_LOGPROB) {
+p = p.replace(
+    j,
+    j
+    + """                if (slot.task->type == SERVER_TASK_TYPE_LOGPROB) {
                     send_logprob(slot, batch.view);
                     slot.release();
                     slot.i_batch = -1;
                     return;
                 }
-''', 1)
+""",
+    1,
+)
 
 # 4c) handler at end of init_routes
-k = '''    this->post_insight_clear = [this](const server_http_req &) {
+k = """    this->post_insight_clear = [this](const server_http_req &) {
         auto res = create_response();
         llama_set_adapter_cvec(this->ctx_server.ctx_tgt, nullptr, 0, 0, 0, 0);
         res->ok(json{{"ok", true}});
         return res;
     };
-}'''
+}"""
 assert k in p
-handler = '''    this->post_insight_clear = [this](const server_http_req &) {
+handler = """    this->post_insight_clear = [this](const server_http_req &) {
         auto res = create_response();
         llama_set_adapter_cvec(this->ctx_server.ctx_tgt, nullptr, 0, 0, 0, 0);
         res->ok(json{{"ok", true}});
@@ -324,24 +372,28 @@ handler = '''    this->post_insight_clear = [this](const server_http_req &) {
         }
         return res;
     };
-}'''
+}"""
 p = p.replace(k, handler, 1)
 
-open(f'{ROOT}/tools/server/server-context.cpp', 'w').write(p)
+open(f"{ROOT}/tools/server/server-context.cpp", "w").write(p)
 
 # ---------- 5) tools/server/server.cpp ----------
-p = open(f'{ROOT}/tools/server/server.cpp').read()
-m = '''    ctx_http.post("/insights/apply",           ex_wrapper(routes.post_insight_apply));
-    ctx_http.post("/insights/clear",           ex_wrapper(routes.post_insight_clear));'''
+p = open(f"{ROOT}/tools/server/server.cpp").read()
+m = """    ctx_http.post("/insights/apply",           ex_wrapper(routes.post_insight_apply));
+    ctx_http.post("/insights/clear",           ex_wrapper(routes.post_insight_clear));"""
 assert m in p
-p = p.replace(m, m + '\n    ctx_http.post("/insights/logprob",        ex_wrapper(routes.post_insight_logprob));', 1)
-open(f'{ROOT}/tools/server/server.cpp', 'w').write(p)
+p = p.replace(
+    m,
+    m + '\n    ctx_http.post("/insights/logprob",        ex_wrapper(routes.post_insight_logprob));',
+    1,
+)
+open(f"{ROOT}/tools/server/server.cpp", "w").write(p)
 
 # ---------- 6) capabilities advertise logprob ----------
-p = open(f'{ROOT}/tools/server/server-context.cpp').read()
+p = open(f"{ROOT}/tools/server/server-context.cpp").read()
 q = '{"supports", json::array({"register", "apply", "clear"})},'
 assert q in p
 p = p.replace(q, '{"supports", json::array({"register", "apply", "clear", "logprob"})},', 1)
-open(f'{ROOT}/tools/server/server-context.cpp', 'w').write(p)
+open(f"{ROOT}/tools/server/server-context.cpp", "w").write(p)
 
-print('all anchors ok')
+print("all anchors ok")

@@ -1,59 +1,106 @@
 # Furnace overlay patch (insight injection)
 
-Target base: `sixvolts/llamacpp-gfx906-furnace` (pinned commit recorded in run manifest / local runtime record).
+Target base: `sixvolts/llamacpp-gfx906-furnace` (pinned commit recorded in the
+run manifest / local runtime record; the reference deployment pins `6546e4a`,
+branch `gfx906-perf`).
 
 ## Goal
 
-Add a minimal, auditable overlay that:
-- registers named insight vectors
-- accepts `insight_ids` on completion/chat requests
-- injects insight vectors into the frozen model forward pass
-- exposes `/insights/capabilities`, `/insights/register`, `/insights/logprob`, `/insights/loss`
+A minimal, auditable overlay that adds a residual-insight control plane on top
+of the stock server, without touching the frozen model or the base fork:
 
-No model weight updates. No base-fork commits.
+- register named boundary vectors (`/insights/register`)
+- apply one boundary as a llama.cpp **control vector** at the crystal layer (`/insights/apply`)
+- clear back to baseline (`/insights/clear`)
+- measure the teacher-forced logprob of a continuation under the applied
+  boundary (`/insights/logprob`) — the dense training reward
+- report model + patch capabilities (`/insights/capabilities`)
 
-## v1 injection (implement first)
+No model weight updates. No base-fork commits. The stock chat/completion API
+behaves exactly as before.
 
-**Embedding-prefix injection (layer 0).**
+## Current state: v2 (control-vector overlay)
 
-- On request, resolve `insight_ids` -> vectors (dim must equal `n_embd_inp`).
-- Prepend vector(s) as embedding rows to the prompt evaluation (same mechanism as `inp_embd` multimodal/realtime rows in furnace server).
-- Record `insight_mode=embd_prefix_v1` in response metadata.
+**Canonical combined patch: `insight-v2.diff`** (full tree diff against the
+pinned base). It contains:
 
-Why v1 first: uses existing server embedding path, minimal risk, end-to-end measurable. Limitation: injects at input embedding layer, not crystal layer.
+1. `server-insight.h` — in-process insight registry (id → vector, thread-safe).
+2. Control-vector endpoints bound in `server-context.cpp` + routes in
+   `server.cpp` (calls `llama_set_adapter_cvec` with a flat
+   `n_embd · n_layer` buffer, vector placed at the requested layer).
+3. `SERVER_TASK_TYPE_LOGPROB` — the `/insights/logprob` dense-reward task,
+   running on the server's main loop (handlers never touch the GPU directly).
 
-## v2 injection (next)
+Reproducible application scripts (apply in order on a base-fork build tree):
 
-**Crystal-layer suffix replay.**
+```bash
+python3 server/patch/patch_cvec.py          # 1) overlay: registry + endpoints
+python3 server/patch/patch_logprob_task.py  # 2) on top: SERVER_TASK_TYPE_LOGPROB
+# or apply the canonical diff in one step:
+git apply /path/to/figtree-insight/server/patch/insight-v2.diff
+```
 
-- Capture/insert boundary at layer `L = round(0.6 * n_layers)` (configurable).
-- Prepend boundary row at L, shift prompt positions/masks/RoPE as in mathdb replay notes.
-- Requires a small llama.cpp decode hook (graph input / callback) to override hidden state at L.
+> The v1 design (embedding-prefix rows at the input layer) is **superseded**
+> — see `insight_v1_reference.md` for background.
 
-## Files to add/change (furnace)
+### v1 (historical, superseded)
 
-- `tools/server/server-insight.h/.cpp` (new): registry + logprob/loss helpers
-- `tools/server/server-context.h/.cpp`: parse `insight_ids`/`insight_mode`; prepend embd rows
-- `tools/server/server-http.cpp` (or route registration site): add `/insights/*` handlers
-- `tools/server/CMakeLists.txt`: compile new files
+The first attempt prepended insight vectors as embedding rows to the prompt
+(`inp_embd`). It was abandoned: llama.cpp rejects mixed embd+token batches and
+the embd-input path is wired for vision inputs. Control vectors achieve the
+actual goal (mid-network injection at the crystal layer) with existing
+llama.cpp machinery. `insight-v1.patch` is retained only as history.
 
 ## Build
 
 ```bash
-# on inference server, in a clean build dir (never modify base fork checkout)
-git clone <furnace-checkout-or-remote> <build-dir>
-cd <build-dir> && git checkout <pinned-commit>
-git apply /path/to/figtree-insight/server/patch/insight-v1.patch
+# in a clean build tree copied from the base-fork checkout (never modify the base in place)
+bash server/scripts/apply_patch.sh \
+  --furnace <furnace-checkout> \
+  --build <build-dir> \
+  --patch server/patch/insight-v2.diff
+cd <build-dir>
+# configure with the same HIP flags as your base gfx906 build, plus the FA quants fix:
+#   GGML_CUDA_FA_QUANTS must include "q8_0-q5_0" (launcher uses -ctk q8_0 -ctv q5_0)
 cmake -B build-hip -S . <same flags as base build>
 cmake --build build-hip -j --target llama-server
-# binary: build-hip/bin/llama-server (run on dev port)
+# run on a dev port, MTP spec decode OFF:
+build-hip/bin/llama-server -m <model.gguf> --host 0.0.0.0 --port <dev-port> \
+  -fa on -ctk q8_0 -ctv q5_0 --no-mtp <usual flags>
 ```
+
+Why the exact flags matter: without the `q8_0-q5_0` FA vector kernel,
+FlashAttention falls back to f16 K/V conversion — slower **and different
+numerics** (it invalidated all earlier baselines). Without `--no-mtp`, the
+control-vector path conflicts with MTP spec decode.
+
+## Endpoints (live, verified)
+
+```
+GET  /insights/capabilities         -> {ok, patch, supports, n_layer, n_embd, crystal_layer_default, insights_registered}
+POST /insights/register  {insight_id, layer?, vector_b64}            -> {ok, insight_id, dim}
+POST /insights/apply     {insight_id} | {vector_b64, layer}          -> {ok, layer, n_embd, n_layer}
+POST /insights/clear     {}                                          -> {ok}
+POST /insights/logprob   {pairs:[{prompt, continuation}, ...]}       -> {logprobs:[{index, logprob, n_scored}, ...]}
+```
+
+- `crystal_layer_default = round(0.6 · n_layer)`.
+- `apply` validates vector dim == `n_embd` and layer ∈ [1, n_layer−1] and
+  builds the flat cvec buffer (see STATUS.md for the offset gotcha).
+- `logprob` decodes prompt+continuation in one teacher-forced pass and sums
+  logsoftmax over continuation tokens; continuation capped at 480 tokens.
+- `apply` is **global** server state: one active boundary at a time; `clear`
+  (or applying a zero vector) restores stock.
 
 ## Verification
 
-1. `/health` ok on dev port.
-2. `/insights/capabilities` reports model + patch hash.
-3. Zero-vector insight => same completion/logprob as baseline (within tolerance).
-4. Random insight != same effect as trained insight (ablation).
-5. Teacher-forced logprob endpoint returns stable values.
-6. Production port untouched until planned cutover.
+1. `/health` ok on the dev port; stock `/v1/chat/completions` unchanged.
+2. `/insights/capabilities` reports `n_layer=40`, `n_embd=2048`,
+   `crystal_layer_default=24`, supports `["register","apply","clear","logprob"]`.
+3. Zero-vector apply ⇒ completion/logprob **bit-identical** to baseline;
+   `/insights/clear` after a random vector restores baseline.
+4. Random non-zero vector changes logits (steers; used as the ablation control
+   against trained vectors).
+5. `/insights/logprob` sanity: " Paris" ≫ " London" for
+   "The capital of France is".
+6. Production port untouched until a planned cutover; restore baseline after.

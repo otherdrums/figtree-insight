@@ -1,57 +1,67 @@
-# v1 reference patch (furnace/llama.cpp server)
+# v1 reference patch (furnace/llama.cpp server) — SUPERSEDED
 
-This is a reference for the minimal overlay patch. Adapt paths/struct names to the pinned base fork.
+> **Superseded by v2.** This design (embedding-prefix rows at the input layer)
+> was abandoned: llama.cpp rejects mixed embd+token batches and the embd-input
+> path is wired for vision inputs only. The working overlay uses llama.cpp
+> **control vectors** at the crystal layer instead — see
+> `server/patch/README.md`, `server/patch/STATUS.md`, and the canonical
+> `insight-v2.diff`. This file is kept only as a historical record of the
+> request-surface thinking; the endpoint shapes below are *not* the live API
+> (notably `/insights/loss` never shipped — the teacher-forced logprob endpoint
+> is `/insights/logprob`, which returns `{logprobs:[{index, logprob, n_scored}]}`
+> for batched `pairs`).
 
-## 1) Request fields
+## Historical design (v1, rejected)
+
+### 1) Request fields
 
 Add to completion request parsing:
+
 - `insight_ids: string[]` — registered insight IDs
 - `insight_embd: float[] | base64` — inline embedding vector (dim == n_embd)
 - `insight_mode: "off"|"embd_prefix_v1"|"suffix_replay_v2"`
 
-## 2) Registry (new)
+### 2) Registry
 
 `tools/server/server-insight.h`
+
 - `struct insight_record { std::string id; int layer; std::vector<float> vec; };`
-- thread-safe registry: register/get/list
-- load/save from JSON (optional)
+- thread-safe registry: register/get/list (this file did ship and is still used
+  by v2 — the registry concept survived; the injection design did not).
 
-## 3) Injection (v1, embd prefix)
+### 3) Injection (v1, embd prefix — why it failed)
 
-In the server slot/task setup (where prompt tokens are turned into a batch / `inp_embd` is prepared):
-- if insight vector present: prepend `n_insight_rows` embedding rows to the prompt input embeddings
-- set positions so prompt tokens follow the insight rows
-- do **not** change model weights
-- if zero vector: skip (baseline path)
+The plan: prepend insight vectors as embedding rows to the prompt input
+embeddings, shifting prompt positions. Two blockers:
 
-Pseudocode:
-```cpp
-if (!task.insight_vec.empty()) {
-    // task.insight_vec.size() must be multiple of n_embd_inp
-    slot.inp_embd_prefix = task.insight_vec; // prepend before prompt eval
-    slot.insight_mode = INSIGHT_EMBD_PREFIX_V1;
-}
-```
+- llama.cpp rejects **mixed embd+token batches**;
+- the embd-input path is a **vision-only** input channel.
 
-## 4) Endpoints
+Zero-vector skip and "no weight changes" were fine, but there was no clean way
+to place a residual vector at a deep layer through the input path. Control
+vectors (`llama_adapter_cvec`, applied at any layer via `h_L += v`) are the
+correct mechanism and are what v2 uses.
 
-- `GET /insights/capabilities` -> model_id, n_embd, n_layers, crystal_layer_default, patch hash
-- `POST /insights/register` -> store vector by id
-- `POST /insights/logprob` -> teacher-forced logprob for (prompt, continuation, insight_ids)
-- `POST /insights/loss` -> NLL/CE from logprob
+### 4) Endpoints (as originally planned)
 
-## 5) Teacher-forced logprob
+- `GET /insights/capabilities` → model_id, n_embd, n_layers,
+  crystal_layer_default, patch hash (shipped in v2 with measured values).
+- `POST /insights/register` → store vector by id (shipped in v2).
+- `POST /insights/logprob` → teacher-forced logprob for a
+  (prompt, continuation) pair (shipped in v2 with a different, batched shape).
+- `POST /insights/loss` → NLL/CE from logprob — **never implemented**; dropped
+  in favor of the logprob endpoint, which returns scores directly.
 
-Use the model's own tokenizer and a single eval pass:
-- tokenize prompt + continuation
-- eval prompt prefix with/without insight
-- sum logprobs of continuation tokens
+### 5) Teacher-forced logprob (carried into v2)
 
-Return `{logprob, n_tokens, baseline_logprob, delta}`.
+The v2 task does exactly what this sketched: tokenize prompt + continuation,
+decode the full sequence in one pass, sum logprob of continuation tokens under
+the applied boundary — but implemented as `SERVER_TASK_TYPE_LOGPROB` on the
+main loop (handler-thread forward passes crash the server; see STATUS.md).
 
-## 6) Safety checks
+### 6) Safety checks (still apply in v2)
 
-- reject wrong-dimension vectors
-- zero vector => baseline
-- record patch hash + base commit in capabilities
+- reject wrong-dimension vectors (v2: dim must equal `n_embd`)
+- zero vector ⇒ baseline (verified bit-identical in v2)
+- record patch + base commit (v2 records patch hash in capabilities + run manifests)
 - no weight file writes

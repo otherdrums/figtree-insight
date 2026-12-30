@@ -8,6 +8,7 @@ log from the learner (`--log`), and a record in `results/experiments.jsonl`
 Conventions:
 - **stock** = frozen model, no insight, single turn. The control arm.
 - **insight** = frozen model + residual boundary (control vector at the crystal layer).
+  Treatment sweeps run via `scripts/run_treatment.py` (apply → 5-seed suite → delta table → clear).
 - All bench runs: `reasoning_effort=none`, fixed seeds, temp 0.2, same server binary.
 - Multi-turn repair-loop numbers are harness capability, NOT residual-insight gains; never mix the two.
 
@@ -27,9 +28,9 @@ Training set (stable failures): hard05, hard09, hard11, hard14.
 | arm | technique | config | result | status |
 |---|---|---|---|---|
 | insight | dense-spsa boundary | 40 iters SPSA, lr 0.5 δ 1.0, train on hard05/09/11/14, gold-logprob reward | in progress | training |
-| insight | surrogate-spsa | reward surrogate trained on Quadro (collect.py + surrogate.py) | not yet run | built |
-| insight | jepa-reinforce | REINFORCE boundary predictor, trainable on Quadro GPU | not yet run | built |
-| insight | jepa-pretrain | BYOL encoder pretrain on task corpus (pure local) | converged (loss ~1e-6) | runs on Quadro; collapses with 15 samples - demo only |
+| insight | surrogate-spsa | reward surrogate (collect.py samples + surrogate.py fit) to estimate gradients locally on the Quadro | not yet run | built |
+| insight | jepa-reinforce | REINFORCE boundary predictor (jepa.py, GPU-aware) | sparse pass/fail reward is degenerate (zero gradient); dense-reward upgrade pending | built |
+| other | jepa-pretrain | BYOL encoder pretrain on task corpus (pure local) | converged (loss ~1e-6); collapses with 15 samples — demo only | runs on Quadro |
 
 ## Superseded / invalid (do not cite)
 

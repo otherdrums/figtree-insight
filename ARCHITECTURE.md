@@ -3,117 +3,167 @@
 ## Overview
 
 ```
-                 (training/control host)                                      (inference server / Radeon VII)
-┌──────────────────────────────────────────────────────┐      ┌──────────────────────────────────────┐
-│  Pi (pi.dev) + insights extension                    │      │  llama-server-insights (base fork + patch)│
-│    - retrieves top-k insight ids                     │ HTTP │    - frozen Qwen GGUF (no weight updates)        │
-│    - attaches insight_ids to requests                │─────>│    - /v1/chat/completions (+insights) │
-│    - logs turns/loops/tokens/time                    │      │    - /insights/register               │
-│    - exports trajectories on success                 │      │    - /insights/logprob (teacher-forced)│
-│                                                      │      │    - /insights/loss (scalar NLL)      │
-│  Bench runner (bench/)                               │      │    - /insights/capabilities           │
-│    - compile+test C tasks                            │      │    - injection at crystal layer       │
-│    - emits JSONL/JSON/MD/CSV stats                   │      └──────────────────────────────────────┘
-│                                                      │                      ^
-│  Insight store (SQLite + tensors)                   │                      | no weight updates
-│    - insights, trajectories, turns, edges, metrics   │                      |
-│    - dedupe / utility / shortcut_for promotion       │                      |
-│                                                      │                      |
-│  JEPA trainer (insight/trainer.py)                   │  HTTP /insights/loss |
-│    - context encoder + boundary head                 │──────────────────────┘
-│    - through-model NLL (primary)                     │  (low-bandwidth scalar loss/logp)
-│    - shortcut distillation objective                 │
-│    - checkpoint/resume (training/control host only)                 │
-└──────────────────────────────────────────────────────┘
+              control host (Quadro T1000, 4GB)               inference server (Radeon VII / gfx906, ROCm/HIP)
+┌──────────────────────────────────────────────┐    HTTP    ┌───────────────────────────────────────────────┐
+│ bench harness (bench/cli.py, sweep.py)       │───────────▶│ llama-server (sixvolts furnace fork 6546e4a)  │
+│  • C tasks -> /v1/chat/completions           │            │  + figtree-insight overlay (insight-v2.diff)  │
+│  • gcc -Wall -Wextra -Werror -O2, hidden     │◀───────────│  • frozen Qwen4-35B-A3B Q3_XXS GGUF            │
+│    stdin/stdout tests, failure modes         │            │  • /insights/capabilities                     │
+│  • events.jsonl + JSON/MD/CSV summaries      │            │  • /insights/register | apply | clear         │
+│                                              │            │  • /insights/logprob (teacher-forced reward)  │
+│ insight store (insight/store.py)             │  logprob   │  • control-vector injection h_L += v, layer 24 │
+│  • SQLite: insights, trajectories, turns,    │◀─ reward ──│    (llama_adapter_cvec; weights never change) │
+│    edges, metrics + tensors/ *.npy           │            └───────────────────────────────────────────────┘
+│                                              │
+│ learners (all on the control host)           │
+│  • SPSA (insight/learn.py): gradient-free    │
+│    hill-climbing on the dense logprob reward │
+│  • predictor (insight/jepa.py): n-gram hash  │
+│    -> small MLP -> boundary vector           │
+│  • reward surrogate (collect.py+surrogate.py)│
+│  • BYOL pretrain (pretrain.py, local)        │
+└──────────────────────────────────────────────┘
 ```
 
 ## Components
 
 ### 1) Frozen inference server
-- Base: `sixvolts/llamacpp-gfx906-furnace` @ `6546e4a` (`gfx906-perf`), built for Radeon VII.
-- Our overlay adds a small insight subsystem (separate patch, separate binary name).
-- **No model weight mutation.** Model file hash recorded in run manifest.
 
-#### API contract (overlay)
+- Base: `sixvolts/llamacpp-gfx906-furnace` @ `6546e4a` (`gfx906-perf` branch), built for Radeon VII.
+- Overlay: this repo's patch (`server/patch/insight-v2.diff` = control-vector
+  endpoints + logprob task) applied to a **separate build tree**; the base fork
+  checkout is never modified. Binary name: `llama-server` built from the patched tree.
+- **No model weight mutation.** The frozen GGUF is read-only; all learned state
+  lives in the boundary vector + insight store on the control host.
 
-`GET /insights/capabilities`
-```json
-{"model_id":"...","n_embd":2048,"n_layers":<N>,"crystal_layer_default":<int>,"supports":["register","logprob","loss","inject"],"furnace_commit":"6546e4a","patch_hash":"..."}
-```
+#### Insight API (live, verified)
 
-`POST /insights/register`
-```json
-{"insight_id":"ins_...","layer":<int>,"dtype":"f32","vector_b64":"...","norm":<float>,"meta":{...}}
-```
-Response: `{"ok":true,"insight_id":"...","dim":2048}`
+All endpoints are additive; the stock chat/completion API is unchanged.
 
-`POST /insights/logprob` (teacher-forced; low bandwidth)
-```json
-{"prompt":"...","continuation":"...","insight_ids":["ins_..."],"layer":null}
-```
-Response: `{"logprob":-12.34,"n_tokens":42,"tokens":[...optional...],"baseline_logprob":-14.0}`
+- `GET /insights/capabilities` →
+  `{ok, patch, supports: ["register","apply","clear","logprob"], n_layer, n_embd, crystal_layer_default, insights_registered}`.
+  Measured on the target model: `n_layer=40`, `n_embd=2048`, `crystal_layer_default=24` (`round(0.6·40)`).
+- `POST /insights/register` `{insight_id, layer?, vector_b64}` → `{ok, insight_id, dim}`.
+  Stores a named boundary vector (base64 float32, dim must be `n_embd`).
+- `POST /insights/apply` `{insight_id}` or `{vector_b64, layer}` → `{ok, layer, n_embd, n_layer}`.
+  Activates the boundary server-wide via `llama_set_adapter_cvec(ctx, vec, n_embd, n_embd, layer, layer)`.
+- `POST /insights/clear` `{}` → `{ok}`. Restores pure baseline (nullptr cvec).
+- `POST /insights/logprob` `{pairs: [{prompt, continuation}, ...]}` →
+  `{logprobs: [{index, logprob, n_scored}, ...]}`. Teacher-forced: decodes
+  prompt+continuation in one pass, sums logsoftmax over the continuation tokens
+  under the **currently applied boundary**. Continuations are capped at 480 tokens.
 
-`POST /insights/loss` (training convenience)
-```json
-{"prompt":"...","gold_continuation":"...","insight_ids":["ins_..."],"objective":"nll"}
-```
-Response: `{"loss":3.21,"logprob":-12.34,"n_tokens":42}`
+Verified behavior: zero boundary == baseline **bit-identical** (both apply-zero and clear);
+`" Paris"` scores ≈ −1.09 vs `" London"` ≈ −6.91 for prompt `"The capital of France is"`;
+`n_scored` equals the continuation token count exactly.
 
-Chat/completion extension (backward compatible):
-```json
-{"messages":[...],"insight_ids":["ins_..."],"insight_mode":"suffix_replay"}
-```
-When `insight_ids` empty/missing or `insight_mode="off"`, behavior is identical to baseline.
+**Operational note:** the control vector is *global* state on the server context —
+one active boundary at a time. Treatment runs apply the boundary, run plain
+chat requests, then clear. (The bench client may attach `insight_ids` to chat
+requests for bookkeeping; the actual steering comes from the applied boundary.)
 
-### 2) Injection mechanism (design)
-- **Mode:** suffix replay at crystal layer (mathdb-evidenced mode). A registered boundary vector is prepended as a residual row at layer `L = crystal_layer` (default ~60% depth). Prompt positions/masks are shifted accordingly; RoPE/position IDs handled as in mathdb replay.
-- **Zero boundary:** produces baseline-equivalent output (within fp tolerance) — required test.
-- **Multi-row (future):** allow N boundary rows (per-sentence/distilled multi-step) when single-row capacity is insufficient.
-- **K/V prefix control mode:** optional exact replay control for measurement (not the learned-insight path).
+### 2) Injection mechanism (implemented)
 
-### 3) Insight store (training/control host)
-- `insights.sqlite` + `tensors/<insight_id>.npy`.
-- Tables: `insights`, `trajectories`, `turns`, `edges`, `metrics` (see `insight/schema.sql`).
-- Edge types: `shortcut_for`, `derived_from`, `supports_task`, `near_duplicate_of`, `promoted_from`.
-- Retrieval: tag/keyword + utility score + cosine dedupe (v0.1); embedding-based retrieval later.
+- **llama.cpp control vectors** (`llama_adapter_cvec`): each layer L has a
+  residual tensor, `h_L ← h_L + v_L`, added via `ggml_add` in the graph build.
+- The overlay exposes this per-layer machinery with a **single boundary vector
+  at the crystal layer** (default 24, ~60% depth). The apply endpoint builds the
+  flat `n_embd · n_layer` buffer with the vector placed at the target layer and
+  zeros elsewhere.
+- **Zero-vector == baseline** is the required non-destructive gate (verified).
+- Earlier designs (embedding-prefix rows; mixed embd+token batches) were rejected —
+  see `server/patch/STATUS.md` for why.
 
-### 4) JEPA trainer (training/control host)
-- Inputs: (prompt, gold continuation) pairs; successful trajectories.
-- Model: small context encoder + MLP boundary head -> vector of `n_embd` (2048 for Qwen4-35B-A3B).
-- Loss: through-model NLL/CE from `/insights/loss` (primary). Optional cosine warm-start to captured residuals (offline only).
-- Shortcut distillation: for a multi-turn success, train on `(original_prompt -> accepted_solution)` so the boundary compresses the successful path.
-- Promotion gate: candidate insight must improve heldout logp or reduce turns/tokens on similar tasks; else keep as candidate.
+### 3) Insight store (control host)
 
-### 5) Pi extension (training/control host)
-- TypeScript extension (`pi-extension/insights/`).
-- Hooks: before model call (retrieve+attach insight IDs), after turn (log tokens/time/response), on task end (compile/test, trajectory export).
-- Config: endpoint, mode (`baseline|treatment|learn`), top-k, store path, max turns.
+- SQLite (`insight/schema.sql`) + one `.npy` tensor per insight.
+- Tables: `insights` (kind: `boundary|shortcut|kv_prefix`; status:
+  `active|candidate|rejected|retired`; utility/stats), `trajectories`, `turns`,
+  `edges` (`shortcut_for|derived_from|supports_task|near_duplicate_of|promoted_from`),
+  `metrics`.
+- Dedupe: cosine threshold against stored tensors (`find_near_duplicates`).
+- Retrieval: top-k by utility score (simple v0.1; embedding-based retrieval planned).
+
+### 4) Learners (control host; all on the Quadro GPU where torch is involved)
+
+- **SPSA** (`insight/learn.py`): gradient-free two-point estimation on the dense
+  reward = mean per-token teacher-forced gold-solution logprob
+  (`/insights/logprob`). Smooth in the boundary → real gradient signal, unlike
+  the earlier sparse pass/fail reward (zero gradient on all-fail tasks).
+  Per-iteration: apply `θ±δd`, score, step `θ += lr·(r₊−r₋)/(2δ)·d`, norm-capped.
+  Logs per-iteration stats with `--log` (for `results/experiments.jsonl` tracking).
+- **Reward collector + surrogate** (`insight/collect.py`, `insight/surrogate.py`):
+  sample `(task, boundary) → per-token logprob` pairs from the server when it is
+  idle, then fit a small MLP regressor that predicts the reward locally. Lets
+  SPSA estimate gradients without hammering the inference box; the server is
+  still the ground truth for occasional recalibration. **Built, not yet trained.**
+- **Predictor** (`insight/jepa.py`): character n-gram (1–4) hashing → 8192-dim
+  sparse features → small MLP (`8192→256→256→2048`) → L2-normalized boundary
+  scaled by a learned scalar. Trains via REINFORCE-style updates against the
+  frozen model over HTTP, on the Quadro GPU (torch 2.16.0+cu132).
+  *Still on the sparse pass/fail reward (degenerate); moving to dense is next.*
+- **Encoder pretrain** (`insight/pretrain.py`): BYOL-style warm start — a
+  context encoder learns to predict the latent of an EMA target encoder on
+  `(prompt, gold_solution)` pairs, entirely local (no server). Runs on the
+  Quadro GPU; with only 15 tasks the representation collapses (loss → ~1e-6),
+  so treat it as a mechanical demo until the corpus grows.
+
+Boundary **training is in progress**; no verified lift is claimed yet.
+
+### 5) Pi extension (scaffold)
+
+- TypeScript scaffold in `pi-extension/insights/`: retrieve/attach insight IDs,
+  log turns/trajectories, export multi-turn successes. Not yet wired to the live
+  server API; the Python `bench/` harness is the working path today.
 
 ### 6) Benchmark runner
-- Loads `data/tasks/*.jsonl`.
-- Runs compile+tests per attempt in temp dir.
-- Records full stats per task/turn: pass, tokens in/out, turns/loops, wall/model/compile-test ms, failure mode, insight IDs.
-- Writes `events.jsonl`, `per_task.csv`, `summary.json`, `summary.md`.
+
+- `bench/runner.py`: chat completion (system+task prompt, `reasoning_effort="none"`,
+  temperature 0.2, fixed seed) → extract ```c block → compile in a temp dir
+  (`gcc -Wall -Wextra -Werror -O2 -pipe`) → run hidden stdin/stdout tests.
+  Up to `--max-turns` repair turns on failure (feedback injected as a follow-up
+  user message). Records per-turn and per-task stats + failure mode
+  (`compile_error`, `wrong_output`, `empty_response`, ...).
+- `bench/report.py` → `events.jsonl`, `per_task.csv`, `summary.json`, `summary.md`.
+- `bench/sweep.py` → multi-seed aggregation: `per_task_matrix.csv`, `aggregate.json/md`.
+- `bench/validate.py` → verifies every gold solution compiles and passes its tests.
 
 ## Data flow
 
-1. **Ingest**: curate C tasks with prompt+gold+tests (`data/tasks`).
-2. **Baseline**: run tasks with `insight_mode=off`; log trajectories/stats.
-3. **Train**: JEPA predicts boundary; server returns through-model logprob/loss; update JEPA/head only.
-4. **Register**: store boundary tensor + metadata + tags; dedupe by cosine.
-5. **Treat**: retrieve top-k insights for task; send `insight_ids`; run same tasks.
-6. **Distill**: for successes with >1 turn, train shortcut boundary from original prompt to accepted solution; promote if heldout improves.
-7. **Re-benchmark**: compare A/B/C/E.
+1. **Ingest** — curated C tasks with prompt + gold solution + hidden tests (`data/tasks/`).
+2. **Baseline** — 5-seed single-turn sweep, no boundary. This is the reference
+   every treatment claim is compared against (identical binary, seeds, prompts).
+3. **Train** — SPSA (or the JEPA predictor) proposes a boundary; the server
+   returns the teacher-forced gold logprob under it (`/insights/logprob`);
+   only the external learner updates. Dense reward = mean per-token logprob.
+   Optional accelerators: `collect.py` harvests (task, boundary, reward)
+   samples and `surrogate.py` learns to predict the reward locally;
+   `pretrain.py` warm-starts the encoder on the task corpus.
+4. **Register/apply** — the candidate boundary is stored (SQLite + `.npy`);
+   `/insights/register` + `/insights/apply` activate it server-side.
+5. **Treat** — `scripts/run_treatment.py` applies the boundary, runs the same
+   5-seed suite, and diffs stock vs treatment; `/insights/clear` restores
+   baseline afterwards.
+6. **Distill** (future) — multi-turn successes become shortcut-insight training
+   data; promote only on heldout improvement.
+7. **Re-benchmark / compare** — `bench.cli compare` side-by-side summaries;
+   outcomes recorded via `scripts/record_exp.py` into `results/experiments.jsonl`
+   and summarized in `results/INDEX.md`.
 
 ## Correctness conditions (injection)
 
-- Inject only at/after crystal layer; lower layers see original prompt.
-- Boundary row gets valid position encoding; prompt tokens shifted.
-- Attention mask covers boundary row consistently.
-- Norm/scale: record and match boundary norm (mathdb notes norm mismatch failure mode).
-- Zero vector => baseline behavior.
+- Inject only at the crystal layer; lower layers see the unmodified residual stream.
+- Vector dim must equal `n_embd` (2048); layer `1..n_layer−1`; flat buffer places
+  the vector at the target layer only (a bare `n_embd` buffer silently lands on layer 1).
+- Zero vector → baseline behavior, bit-identical under greedy (verified).
 - No writes to model weights; no persistent KV mutation across unrelated requests.
+- Patched server runs with `--no-mtp` (control-vector + MTP spec decode conflict).
 
 ## Observability
 
-Every run records: git commits (figtree-insight + furnace base + patch hash), model id/path/hash, endpoint/mode, task manifest hash, config, per-turn events, aggregate summary.
+Every bench run records a `run_meta` (tasks, endpoint, model, mode, max-turns,
+temperature, max-tokens, split, seed) in `summary.json`, plus per-turn events.
+For reproducible claims, additionally record: base-fork commit + patch hash
+(`/insights/capabilities`), model file hash, and the server launch flags —
+the FA quant pair `-ctk q8_0 -ctv q5_0` must match `GGML_CUDA_FA_QUANTS` in the
+build, otherwise numerics change (see `server/patch/STATUS.md`).

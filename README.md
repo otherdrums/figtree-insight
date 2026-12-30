@@ -1,87 +1,154 @@
 # figtree-insight
 
-A self-learning residual-insight demo for C programming tasks.
+A self-learning **residual-insight** demo for C programming tasks.
 
-**Core idea:** a small external JEPA (trained on a control host) predicts residual "insight" boundaries that are injected into a frozen Qwen model served on an inference server via a patched `llama-server` (gfx906/furnace fork overlay). The frozen model weights never change. A Pi (pi.dev) harness solves C tasks, logs trajectories, and distills successful multi-turn solutions into shortcut insights so future attempts are faster and cheaper.
+**Core idea:** a **frozen** Qwen4-35B-A3B (Q3_XXS quantized) runs on a Radeon VII
+inference server (ROCm/HIP llama.cpp furnace fork). A small external
+predictor/learner on a separate control host trains a **residual boundary** — a
+per-layer control vector (llama.cpp `llama_adapter_cvec` machinery: residual
+`h_L += v` at a chosen "crystal" layer, default layer 24 of 40, `n_embd` 2048) —
+that is injected into the frozen model to improve its pass rate on C tasks and
+reduce turns-to-solution. **Model weights are never modified**; all learning
+lives in the external boundary and the insight store.
 
-> Status: residual boundary injection **works** (crystal-layer control-vector injection into a frozen Qwen4-35B: zero-vector == baseline, non-zero steers logits). Insight API (register/apply/clear/capabilities) live as a separate furnace overlay. A torch JEPA (text -> boundary) trains on the control host via REINFORCE against the frozen model. See `server/patch/STATUS.md`.
+```
+  control host (learner/predictor)                     inference server (frozen model)
+┌──────────────────────────────────────┐   HTTP    ┌──────────────────────────────────────┐
+│ bench harness (bench/cli.py)         │──────────▶│ llama-server (furnace fork + overlay)│
+│  C tasks -> chat completions         │           │  frozen Qwen4-35B-A3B Q3_XXS GGUF    │
+│  gcc -Wall -Wextra -Werror -O2       │◀──────────│  /v1/chat/completions                │
+│  hidden stdin/stdout tests           │           │  /insights/{capabilities,register,  │
+│                                      │           │   apply,clear,logprob}               │
+│ learners                             │           │  control-vector injection:           │
+│  SPSA (insight/learn.py)             │ logprob ◀─│   h_L += v at layer 24               │
+│  JEPA-ish predictor (insight/jepa.py)│  reward   └──────────────────────────────────────┘
+│ insight store (SQLite + tensors)     │
+└──────────────────────────────────────┘
+```
+
+## Status (verified vs. in progress)
+
+| Piece | Status |
+|---|---|
+| Crystal-layer boundary injection (`/insights/{register,apply,clear}`) | ✅ verified — zero vector == baseline (bit-identical greedy); a random non-zero vector steers logits |
+| Dense reward endpoint (`/insights/logprob`, teacher-forced logprob of a continuation under the applied boundary) | ✅ verified — " Paris" ≈ −1.09 vs " London" ≈ −6.91 for "The capital of France is"; `n_scored` matches token count |
+| Stock baseline (authoritative) | ✅ measured — 5-seed single-turn sweep on hard15: **mean 70.7%** (see `RESULTS.md`) |
+| Dense-reward SPSA training (`insight/learn.py --reward dense`) | 🔶 in progress — machinery verified, no verified lift yet |
+| JEPA predictor (`insight/jepa.py`, n-gram hash → small MLP → boundary) | 🔶 in progress — GPU training works (Quadro); REINFORCE with the sparse pass/fail reward is degenerate, dense upgrade pending |
+| Reward surrogate + collector (`insight/collect.py`, `insight/surrogate.py`) | 🧱 built — local gradient estimates so the inference box isn't hammered; not yet trained |
+| BYOL encoder pretrain (`insight/pretrain.py`) | ✅ runs on the Quadro GPU — but with 15 tasks the representation collapses (loss → ~1e-6); needs more data, demo only |
+| Treatment sweep runner (`scripts/run_treatment.py`) | 🧱 built — applies a boundary, runs the 5-seed suite, diffs vs stock |
+| Treatment-vs-stock 5-seed single-turn comparison | ⏳ pending — the headline experiment (not yet run) |
+
+Channels that look done here are verified against the live server API; the
+training loop is the last mile. See `HANDOFF.md` for the current-state resume
+and `server/patch/STATUS.md` for patch-level detail.
 
 ## What this repo contains
 
-- `server/` — furnace overlay patch/scripts for `llama-server-insights` (residual injection + logprob/loss endpoints). Keeps the base fork untouched.
-- `insight/` — SQLite + tensor insight store, retrieval, utility tracking, trajectory logging.
-- `bench/` — C task runner (compile+tests), full stats, JSON/MD/CSV reports.
-- `pi-extension/` — Pi (pi.dev) extension for insight retrieval/injection/trajectory export (scaffold).
-- `data/tasks/` — small curated C task set (`kr10.jsonl`) with gold solutions and tests.
-- `results/` — run manifests and summaries.
-- Docs: `THEORY.md`, `ARCHITECTURE.md`, `ATTRIBUTION.md`, `DEMO.md`, `DATA.md`.
+- `server/` — overlay patch + reproducible apply scripts for
+  `llama-server-insights` (control-vector injection + logprob task). Canonical
+  combined patch: `server/patch/insight-v2.diff`. Keeps the base fork untouched.
+- `insight/` — server client (`client.py`), SPSA learner (`learn.py`), predictor
+  (`jepa.py`), reward collector (`collect.py`) and surrogate (`surrogate.py`),
+  encoder pretrain (`pretrain.py`), SQLite + tensor insight store (`store.py`, `schema.sql`).
+- `bench/` — C-task runner (compile + hidden tests), multi-seed sweep, validate,
+  JSON/MD/CSV reports.
+- `scripts/` — treatment sweep (`run_treatment.py`), experiment recorder (`record_exp.py`), env report.
+- `pi-extension/` — Pi (pi.dev) extension scaffold for insight
+  attach/trajectory logging (not yet wired to the live API).
+- `data/` — task suites (`kr10`, `hard10`, `hard15`, `repair5`) and distilled text hints.
+- `results/` — the experiment notebook (`INDEX.md` + `experiments.jsonl`),
+  sample summaries, and raw run data (`results/runs/`, gitignored).
+- Docs: `ARCHITECTURE.md`, `THEORY.md`, `DATA.md`, `RESULTS.md`, `DEMO.md`, `ATTRIBUTION.md`.
 
 ## Hardware split
 
 | Role | Machine | What runs |
 |---|---|---|
-| Control/training | Training/control host | Agent, JEPA training, FigTree insight store, Pi harness, benchmarks |
-| Frozen inference | Inference server (Radeon VII / gfx906) | `llama-server-insights` (base fork overlay) serving frozen Qwen on a configured port |
+| Frozen inference | Inference server (Radeon VII, ROCm/HIP) | patched `llama-server` serving the frozen Qwen GGUF |
+| Control / learning | Control host (Quadro T1000, 4GB, sm_75) | bench harness, SPSA/JEPA learners, insight store |
 
-Communication: HTTP to the inference server (+ low-bandwidth logprob/loss channel). No weight updates.
-
-## Frozen model (current target)
-
-- `Qwen4-35B-A3B` (MoE, ~56B total / ~3B active), IQ3_XXS GGUF, served by a gfx906-compatible llama.cpp fork.
-- Baseline endpoint: configured via `--endpoint` (e.g. the existing inference server). Do not interrupt an actively used server unnecessarily.
-- Dev endpoint: a separate port for the patched overlay during development.
-
-See [`server/FURNACE_BASE.md`](server/FURNACE_BASE.md) for the local runtime record template.
+Communication is plain HTTP (chat completions + the low-bandwidth
+`/insights/logprob` channel). No weight updates, ever. The control host has CUDA
+torch working on the Quadro (torch 2.16.0+cu132; PyTorch CUDA 13.x builds still
+support sm_75/Turing), so the JEPA predictor can train on the GPU.
 
 ## Quickstart (baseline benchmark, no server changes)
 
-Prereqs: Python 3.10+, `gcc`, network access to the frozen inference server.
+Prereqs: Python 3.10+, `gcc`, network access to the LLM endpoint.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e .[dev]
+pip install -e .[dev]          # add .[train] to install torch for the predictors
 
-# Validate gold tasks locally (no model needed)
-python3 -m bench.validate --tasks data/tasks/kr10.jsonl
+# Validate gold tasks locally (compiles and runs every gold solution; no model)
+python3 -m bench.validate --tasks data/tasks/hard15.jsonl     # expect: ok 15/15
 
-# Run baseline benchmark against the existing inference server (non-invasive; normal chat completions)
+# Single-seed baseline (1 turn per task; reasoning_effort="none" is critical)
 python3 -m bench.cli run \
-  --tasks data/tasks/kr10.jsonl \
-  --endpoint http://<inference-server>:8081 \
-  --model <MODEL_ID_OR_PATH> \
-  --mode baseline \
-  --max-turns 4 \
-  --out results/runs/baseline-kr10
+  --tasks data/tasks/hard15.jsonl \
+  --endpoint http://<inference-server>:<port> \
+  --model <MODEL_GGUF_ID_OR_PATH> \
+  --mode baseline --max-turns 1 --seed 42 \
+  --out results/runs/baseline-hard15-t1-seed42
+
+# Multi-seed sweep (the authoritative baseline form; per-task matrix + aggregate)
+python3 -m bench.cli sweep \
+  --tasks data/tasks/hard15.jsonl \
+  --endpoint http://<inference-server>:<port> \
+  --model <MODEL_GGUF_ID_OR_PATH> \
+  --seeds 730608542,710864062,859516007,242281076,988695348 \
+  --max-turns 1 \
+  --out results/runs/baseline-hard15-t1-5seed
 ```
 
-Outputs: `events.jsonl`, `per_task.csv`, `summary.json`, `summary.md` (side-by-side stats).
+Outputs per run: `events.jsonl`, `per_task.csv`, `summary.json`, `summary.md`;
+a sweep additionally writes `per_task_matrix.csv`, `aggregate.json`, `aggregate.md`.
 
-## Results (real runs, sanitized)
+> Important: Qwen4 is a reasoning model. The harness always sends
+> `reasoning_effort="none"`, temperature 0.2, and a fixed seed — without this the
+> model burns its token budget on `reasoning_content` and returns empty content.
 
-**Easy set (`kr10`, 10 tasks):** 100% pass, mean 642.3 tokens, 1.1 mean turns. Natural multi-turn case: `kr06_strindex` (2 turns, compile fail -> fix).
+## Results (current, honest)
 
-**Hard set (`hard10`, 10 tasks, frozen Qwen4-35B Q3_XXS):**
+See `RESULTS.md` for the full tables. In one line:
 
-| mode | pass_rate | mean_tokens | mean_turns(success) | notes |
-|---|---:|---:|---:|---|
-| stock t1 (single turn) | 60.0% | 844.7 | 1.00 | baseline, <75% target met |
-| baseline t4 (multi-turn) | 80.0% | 2116.6 | 1.25 | retry/repair loop |
-| treatment t4 + distilled hints | 90.0% | 2427.9 | 1.44 | failure-derived insights injected |
+- **Authoritative stock baseline** (final server binary with the q8_0–q5_0
+  FlashAttention vector kernel): 5-seed single-turn sweep on hard15 —
+  **mean pass rate 70.7%**, per-seed 73.3 / 73.3 / 66.7 / 66.7 / 73.3.
+  Stable failures (the training targets): `hard05`, `hard14`, `hard09`, `hard11`.
+- Earlier "seed=42 → 73.3% t1 / 100% t4" numbers, the "60% baseline", and
+  "+20pt / +26.7pt" deltas are **superseded** (pre-FA-kernel rebuild binary,
+  thinking-mode bug, and multi-turn repair-loop deltas — see the
+  "Superseded" section of `RESULTS.md` for the reasons).
 
-See `results/sample-baseline-hard10-t1/`, `results/sample-baseline-hard10-t4/`, `results/sample-treatment-hard10-t4-hints/`.
+## What's next
 
-This demonstrates the self-improvement loop (failures -> distilled insights -> higher pass rate). In addition, the **residual-boundary channel is now implemented and verified**: `server/patch/insight-v1.patch` adds `/insights/{capabilities,register,apply,clear}` which inject a learned vector at the crystal layer (layer 24) via llama.cpp control vectors. A torch JEPA (`insight/jepa.py`) predicts the boundary from task text and is trained via REINFORCE against the frozen model over HTTP.
-
-## What "done" looks like
-
-See the Definition of Done in [`DEMO.md`](DEMO.md). In short: a third party can reproduce a measured C benchmark lift (pass rate and/or tokens/turns/time) using residual insights on the control+inference split, with full stats, no frozen-weight updates, and complete attribution.
+1. Finish **dense-reward SPSA training** against the gold-solution logprob on the
+   stable failure set (`insight/learn.py --reward dense`) — in progress.
+2. Move the **JEPA predictor** to the dense reward (it currently optimizes a
+   sparse pass/fail reward, which is degenerate); the BYOL pretrain gives a
+   warm start once there's enough task data.
+3. Train the **reward surrogate** from `insight/collect.py` samples so SPSA
+   gradients can be estimated locally on the control host.
+4. Run the **treatment-vs-stock 5-seed single-turn comparison**
+   (`scripts/run_treatment.py`: same binary, same seeds, boundary applied via
+   `/insights/apply`) — the experiment that actually decides whether residual
+   insights help.
+5. Then: multi-turn shortcut distillation, and a larger task suite
+   (see `DATA.md` expansion sources).
 
 ## Safety / ops
 
-- The production inference endpoint may be actively in use. Benchmark runs should be resumable and scheduled politely.
-- Dev builds run on a separate port. Cut over to the production port only for planned demo windows; restore baseline after.
-- Never modify model weights. All learning artifacts go to the insight store + checkpoints.
+- The inference endpoint may be in use by others. Benchmark politely, prefer
+  dedicated windows, and restore the baseline (clear the boundary) afterwards.
+- Dev builds run on a separate port; the patched server runs with `--no-mtp`
+  and the launcher's `-ctk q8_0 -ctv q5_0` (see `server/patch/STATUS.md`).
+- Never modify model weights. All learning artifacts go to the insight store
+  and checkpoints on the control host.
 
 ## License
 
-MIT for original code in this repo. Upstream components retain their own licenses (see `ATTRIBUTION.md`).
+MIT for original code in this repo (see `pyproject.toml`). Upstream components
+retain their own licenses — see `ATTRIBUTION.md`.

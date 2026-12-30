@@ -1,131 +1,171 @@
 # Demo
 
-## Goal
-Show a measurable improvement from residual insights on C tasks, with full stats and no frozen-model weight updates.
+A concrete walkthrough that uses the actual code in this repo. Two phases:
+(1) reproduce the **stock baseline**, (2) exercise the **insight channel** a
+third party can verify: injection correctness, dense reward, boundary training,
+and (pending) the treatment-vs-stock comparison.
 
 ## Preconditions
 
-- Training/control host: this repo, Python 3.10+, `gcc`.
-- Inference server reachable over HTTP.
-- Frozen Qwen model served by the base fork / overlay on a configured port.
-- For the injection demo: patched `llama-server-insights` built from the pinned base fork + this repo's patch.
+- Control host: Python 3.10+, `gcc`, this repo (`pip install -e .[dev]` for the
+  bench; `.[train]` additionally for the predictors).
+- Inference server: frozen Qwen4-35B-A3B GGUF served by the patched
+  llama-server (see `server/patch/README.md` for the build), reachable over HTTP.
+- For phase 1, a **stock** endpoint is enough. Phase 2 needs the patched binary.
+  Run the patched server on a dev port with `--no-mtp` (plus the launcher's
+  `-ctk q8_0 -ctv q5_0`).
 
-## 0. Validate data (local)
+## Phase 0 — validate the data (no model)
 
 ```bash
-python3 -m bench.validate --tasks data/tasks/kr10.jsonl
+python3 -m bench.validate --tasks data/tasks/hard15.jsonl
+# expect: PASS ... ok 15/15  (every gold solution compiles and passes its tests)
 ```
 
-Expected: `ok 10/10`.
+## Phase 1 — stock baseline
 
-## 1. Baseline benchmark (no insights, existing server)
-
-> Non-invasive: uses normal chat completions. Do not run heavy parallel load against an actively used production endpoint.
+Single-seed run:
 
 ```bash
 python3 -m bench.cli run \
-  --tasks data/tasks/kr10.jsonl \
+  --tasks data/tasks/hard15.jsonl \
   --endpoint http://<inference-server>:<port> \
-  --model <MODEL_ID_OR_PATH> \
-  --mode baseline \
-  --max-turns 4 \
-  --out results/runs/baseline-kr10
+  --model <MODEL_GGUF_ID_OR_PATH> \
+  --mode baseline --max-turns 1 --seed 42 \
+  --out results/runs/baseline-hard15-t1-seed42
 ```
 
-Expected output files:
-- `results/runs/baseline-kr10/summary.md` (human table)
-- `results/runs/baseline-kr10/summary.json` (machine-readable)
-- `results/runs/baseline-kr10/events.jsonl` (per-turn trace)
-- `results/runs/baseline-kr10/per_task.csv`
-
-## 2. Build patched server on a dev port
-
-On the inference server (planned window; does not touch the production port):
+Authoritative multi-seed sweep:
 
 ```bash
-# from this repo (synced to the inference server) or via ssh
-bash server/scripts/apply_patch.sh --furnace <furnace-checkout> --build <build-dir>
-bash server/scripts/run_insights_server.sh --port <dev-port>
+python3 -m bench.cli sweep \
+  --tasks data/tasks/hard15.jsonl \
+  --endpoint http://<inference-server>:<port> \
+  --model <MODEL_GGUF_ID_OR_PATH> \
+  --seeds 730608542,710864062,859516007,242281076,988695348 \
+  --max-turns 1 \
+  --out results/runs/baseline-hard15-t1-5seed
 ```
 
-Smoke test:
+Outputs: per-seed `summary.md/json`, and at the sweep root
+`per_task_matrix.csv`, `aggregate.json`, `aggregate.md`. On the reference server
+binary this lands at a **mean 70.7% pass rate** (per-seed 73.3/73.3/66.7/66.7/73.3)
+with stable failures `hard05`, `hard14`, `hard09`, `hard11`.
+
+## Phase 2 — insight channel
+
+### 2.1 Capabilities + injection correctness (curl)
 
 ```bash
-curl -s http://<inference-server>:<dev-port>/health
 curl -s http://<inference-server>:<dev-port>/insights/capabilities
+# -> n_layer=40, n_embd=2048, crystal_layer_default=24,
+#    supports: ["register","apply","clear","logprob"]
+
+# Teacher-forced sanity check (no boundary applied):
+curl -s -X POST http://<inference-server>:<dev-port>/insights/logprob \
+  -H 'Content-Type: application/json' \
+  -d '{"pairs":[{"prompt":"The capital of France is","continuation":" Paris"},
+                {"prompt":"The capital of France is","continuation":" London"}]}'
+# expect on the reference build: " Paris" logprob ~ -1.09 (n_scored=2),
+# " London" ~ -6.91 — the summed logprob clearly prefers the true continuation
 ```
 
-## 3. Correctness checks (required before claiming lift)
+Correctness gates to verify before trusting any treatment run:
+
+1. **Zero == baseline:** apply a zero vector and confirm greedy output is
+   bit-identical to stock; `/insights/clear` then restores stock. (Python:
+   `c.apply(vector=np.zeros(2048), layer=24)` then diff a completion.)
+2. **Non-zero steers:** apply a random vector — logprobs and greedy output change.
+
+### 2.2 Train a boundary (dense SPSA — the loop in progress)
 
 ```bash
-python3 -m insight.harness verify --endpoint http://<inference-server>:<dev-port>
-```
-
-Must show:
-- zero-boundary injection ~= baseline logprob/output (within tolerance)
-- model hash unchanged
-- logprob endpoint stable
-
-Oracle check (recorded, honest): correct-solution boundary vs no boundary vs wrong boundary.
-
-## 4. Train insights (training/control host)
-
-```bash
-python3 -m insight.trainer train \
-  --tasks data/tasks/kr10.jsonl \
-  --split train \
+python3 -m insight.learn \
+  --tasks data/tasks/hard15.jsonl \
+  --train-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn \
   --endpoint http://<inference-server>:<dev-port> \
-  --store .figtree \
-  --out checkpoints/insight-head
+  --model <MODEL_GGUF_ID_OR_PATH> \
+  --reward dense \
+  --iterations 30 --lr 0.5 --delta 1.0 \
+  --log results/runs/spsa-dense.jsonl \
+  --out results/boundary.dense.npy
 ```
 
-## 5. Treatment benchmark (insights enabled)
+- `--reward dense` uses the teacher-forced gold-solution logprob
+  (apply perturbed vector → `/insights/logprob` → score).
+- `--reward sparse` (one-turn pass fraction) exists but is **degenerate** —
+  zero gradient on all-fail tasks. Use dense.
+- Each iteration applies `θ ± δ·d` and clears afterwards (the boundary is
+  global server state). `--log` keeps the per-iteration record for the
+  experiment notebook.
+
+Optional trainers (control host GPU):
 
 ```bash
-python3 -m bench.cli run \
-  --tasks data/tasks/kr10.jsonl \
+# 1) harvest (task, boundary) -> reward samples for the local reward surrogate
+python3 -m insight.collect \
+  --tasks data/tasks/hard15.jsonl \
+  --task-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn \
   --endpoint http://<inference-server>:<dev-port> \
-  --model <MODEL_ID_OR_PATH> \
-  --mode treatment \
-  --insights .figtree \
-  --top-k 1 \
-  --max-turns 4 \
-  --out results/runs/treatment-kr10
+  --out results/runs/surrogate-samples.jsonl
+
+# 2) BYOL-style encoder pretrain (local, warm start; demo-scale data collapses)
+python3 -m insight.pretrain --tasks data/tasks/hard15.jsonl --device cuda --out results/jepa_pretrained.pt
 ```
 
-## 6. Self-improve / shortcut distillation
+### 2.3 Treatment sweep (the pending headline experiment)
 
 ```bash
-python3 -m insight.trainer distill \
-  --events results/runs/baseline-kr10/events.jsonl \
+python3 scripts/run_treatment.py \
+  --tasks data/tasks/hard15.jsonl \
   --endpoint http://<inference-server>:<dev-port> \
-  --store .figtree \
-  --out checkpoints/insight-head-distilled
-
-python3 -m bench.cli run ... --mode treatment-distilled --out results/runs/treatment-distilled-kr10
+  --model <MODEL_GGUF_ID_OR_PATH> \
+  --boundary results/boundary.dense.npy \
+  --stock-dir results/runs/baseline-hard15-t1-5seed \
+  --out results/runs/treatment-hard15-t1-5seed
 ```
 
-## 7. Compare
+This applies the boundary via `/insights/apply`, runs the **same 5 seeds**
+under identical conditions (same binary, prompts, temperature), clears the
+boundary in a `finally` block, and writes a stock-vs-treatment delta table
+(`comparison.md` + `aggregate.json`).
+
+**Record it honestly:**
 
 ```bash
-python3 -m bench.cli compare \
-  results/runs/baseline-kr10/summary.json \
-  results/runs/treatment-kr10/summary.json \
-  results/runs/treatment-distilled-kr10/summary.json
+python3 scripts/record_exp.py \
+  --technique dense-spsa-boundary --arm insight \
+  --config "hard15 t1, 5 seeds, dense SPSA boundary @ layer 24" \
+  --result "<mean pass + delta vs 70.7% stock>" \
+  --rundir results/runs/treatment-hard15-t1-5seed
 ```
 
-Expected report shape (example columns):
+⚠️ **No lift is claimed yet** — this comparison has not been completed. When it
+is, the honest statement is the single-turn delta (mean pass rate, tokens,
+failure modes) under identical conditions. Multi-turn repair results are a
+different capability and must not be presented as insight gains.
 
-| mode | pass_rate | mean_tokens | median_tokens | mean_turns(success) | mean_wall_s | success_only_mean_tokens | insight_used% | failure_modes |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
+### 2.4 Predictor (optional, in progress)
 
-## Definition of Done
+```bash
+python3 -m insight.jepa \
+  --tasks data/tasks/hard15.jsonl \
+  --train-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn \
+  --endpoint http://<inference-server>:<dev-port> \
+  --model <MODEL_GGUF_ID_OR_PATH> \
+  --device cuda --out results/jepa.pt
+```
 
-- [ ] Patched server runs as a base-fork overlay (separate binary/patch), no base-fork commits.
-- [ ] Zero-boundary/no-op equivalence verified.
-- [ ] Frozen model weights unchanged (hash recorded).
-- [ ] Baseline + treatment + distilled runs produce full stats (JSON+MD+CSV+events).
-- [ ] At least one multi-turn success is distilled into a shortcut insight that reduces turns/tokens on a subsequent attempt (recorded trace).
-- [ ] Insight store registers/dedupes/retrieves/promotes insights; `shortcut_for` edges present.
-- [ ] README+DEMO reproducible by a third party.
-- [ ] THEORY/ARCHITECTURE/ATTRIBUTION/DATA complete and honest.
+trains the n-gram → MLP → boundary predictor (REINFORCE against the frozen
+model). Currently on the sparse reward; wiring it to the dense reward is next.
+
+## Definition of done
+
+- [ ] Patched server builds as an overlay from the pinned furnace base; stock
+      `/v1/chat/completions` unchanged.
+- [ ] Zero-boundary == baseline verified (bit-identical); clear restores stock.
+- [ ] Frozen weights untouched (model file hash recorded in the run manifest).
+- [ ] 5-seed stock sweep reproduced (± seed/cache noise on a fresh machine).
+- [ ] A trained boundary shows a **single-turn** heldout improvement over stock
+      (same seeds, same binary), with distinct failure-mode accounting.
+- [ ] README/DEMO/RESULTS are reproducible by a third party.
