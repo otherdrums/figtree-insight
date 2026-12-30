@@ -93,6 +93,10 @@ def main() -> None:
     ap.add_argument("--delta", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--norm-cap", type=float, default=8.0)
+    ap.add_argument("--tag", default="", help="Technique label for experiment tracking")
+    ap.add_argument(
+        "--log", default=None, help="JSONL path for per-iteration stats (flushed each iter)"
+    )
     ap.add_argument(
         "--checkpoint-pass",
         action="store_true",
@@ -100,6 +104,10 @@ def main() -> None:
     )
     ap.add_argument("--out", default="insight.npy")
     args = ap.parse_args()
+
+    log_path = Path(args.log) if args.log else None
+    if log_path:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
 
     client = InsightServerClient(args.endpoint)
     model = args.model
@@ -134,18 +142,19 @@ def main() -> None:
         r_cur = evaluate(train, client, model, insight, layer, reward_fn)[0]
         if r_cur > best[1]:
             best = (insight.copy(), r_cur)
-        print(
-            json.dumps(
-                {
-                    "iter": it,
-                    "r_plus": round(rp, 4),
-                    "r_minus": round(rm, 4),
-                    "r_cur": round(r_cur, 4),
-                    "best": round(best[1], 4),
-                    "norm": round(float(np.linalg.norm(insight)), 2),
-                }
-            )
-        )
+        rec = {
+            "iter": it,
+            "r_plus": round(rp, 4),
+            "r_minus": round(rm, 4),
+            "r_cur": round(r_cur, 4),
+            "best": round(best[1], 4),
+            "norm": round(float(np.linalg.norm(insight)), 2),
+            "tag": args.tag,
+        }
+        print(json.dumps(rec))
+        if log_path:
+            with log_path.open("a") as f:
+                f.write(json.dumps(rec) + "\n")
 
     insight, r_best = best
     np.save(args.out, insight)

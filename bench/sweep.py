@@ -52,6 +52,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
             "temperature": args.temperature,
             "max_tokens": args.max_tokens,
             "seed": seed,
+            "tag": args.tag,
         }
         write_reports(results, out / f"seed_{seed}", run_meta=run_meta)
         per_seed_summaries[seed] = summarize_results(results)
@@ -85,6 +86,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
     agg = {
         "seeds": seeds,
         "n_tasks": len(tasks),
+        "tag": args.tag,
         "per_seed_pass_rate": per_seed_pass,
         "mean_pass_rate": mean_pass,
         "per_task": {

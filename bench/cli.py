@@ -56,6 +56,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         "max_tokens": args.max_tokens,
         "split": args.split,
         "seed": args.seed,
+        "tag": args.tag,
     }
     paths = write_reports(results, args.out, run_meta=run_meta)
     print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
@@ -108,6 +109,11 @@ def main() -> None:
         "--seed", type=int, default=42, help="Sampling seed (deterministic at temperature 0)"
     )
     r.add_argument(
+        "--tag",
+        default="",
+        help="Technique label recorded in run metadata (for experiment tracking)",
+    )
+    r.add_argument(
         "--insights", default=None, help="Path to insight store (enables treatment mode)"
     )
     r.add_argument("--top-k", type=int, default=1)
@@ -131,6 +137,11 @@ def main() -> None:
     sw.add_argument("--max-tokens", type=int, default=1536)
     sw.add_argument("--split", default=None)
     sw.add_argument("--limit", type=int, default=None)
+    sw.add_argument(
+        "--tag",
+        default="",
+        help="Technique label recorded in run metadata (for experiment tracking)",
+    )
     sw.add_argument(
         "--seeds", required=True, help="Comma-separated sampling seeds (e.g. 11,42,777,2024,31337)"
     )

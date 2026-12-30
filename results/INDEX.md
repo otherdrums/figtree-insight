@@ -1,0 +1,39 @@
+# Experiment notebook
+
+Each technique gets its own isolated stats: its own run directory under
+`results/runs/` (raw per-task data, gitignored), its own per-iteration JSONL
+log from the learner (`--log`), and a record in `results/experiments.jsonl`
+(committed). The table below tracks what works.
+
+Conventions:
+- **stock** = frozen model, no insight, single turn. The control arm.
+- **insight** = frozen model + residual boundary (control vector at the crystal layer).
+- All bench runs: `reasoning_effort=none`, fixed seeds, temp 0.2, same server binary.
+- Multi-turn repair-loop numbers are harness capability, NOT residual-insight gains; never mix the two.
+
+## Authoritative baselines (final binary, q8_0-q5_0 FA kernel)
+
+| arm | technique | config | result | rundir |
+|---|---|---|---|---|
+| stock | stock-baseline | hard15 t1, 5 seeds | **70.7%** (73.3/73.3/66.7/66.7/73.3) | `results/runs/baseline-hard15-t1-5seed` |
+
+Per-task passes (of 5 seeds): hard01 5/5 · hard02 3/5 · hard03 5/5 · hard04 5/5 · hard05 0/5 ·
+hard06 5/5 · hard07 5/5 · hard08 5/5 · hard09 1/5 · hard10 5/5 · hard11 2/5 · hard12 4/5 ·
+hard13 5/5 · hard14 0/5 · hard15 3/5.
+Training set (stable failures): hard05, hard09, hard11, hard14.
+
+## Techniques tried
+
+| arm | technique | config | result | status |
+|---|---|---|---|---|
+| insight | dense-spsa boundary | 40 iters SPSA, lr 0.5 δ 1.0, train on hard05/09/11/14, gold-logprob reward | in progress | training |
+| insight | surrogate-spsa | reward surrogate trained on Quadro (collect.py + surrogate.py) | not yet run | built |
+| insight | jepa-reinforce | REINFORCE boundary predictor, trainable on Quadro GPU | not yet run | built |
+| insight | jepa-pretrain | BYOL-style encoder pretrain on task corpus (pure local) | not yet run | built |
+
+## Superseded / invalid (do not cite)
+
+- Pre-FA-kernel numbers (seed=42: t1 73.3%, t4 100%): measured before the q8_0-q5_0
+  FlashAttention kernel was compiled in (f16 K/V fallback → different numerics).
+- Any "+20pt"/"+26.7pt" deltas: multi-turn repair-loop differences, not residual insight.
+- "60% baseline" figures: thinking-mode bug artifact (missing `reasoning_effort=none`).
