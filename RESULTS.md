@@ -10,17 +10,20 @@
 - **Zero-vector boundary == baseline output** (bit-identical greedy) — non-destructive gate passed.
 - **Non-zero boundary steers the model** — next-token logprob -1.564 -> -5.040, greedy token changed.
 
-## Benchmark (hard15, frozen Qwen4-35B Q3_XXS)
+## Benchmark (hard15, frozen Qwen4-35B Q3_XXS, seed=42)
 
 | mode | pass rate | mean turns | mean tokens | notes |
 |---|---:|---:|---:|---|
-| t1 (single turn) | 66.7% (10/15) | 1.00 | 437 | stock baseline |
-| t1 (seed=42) | 73.3% (11/15) | 1.00 | 462 | deterministic seed |
-| t4 (repair loop) | 86.7% (13/15) | 1.23 | 1542 | self-improvement loop |
+| t1 (single turn) | 73.3% (11/15) | 1.00 | 462 | stock baseline |
+| t4 (repair loop) | 100% (15/15) | 1.33 | 935 | self-improvement loop |
 
-Failing tasks (seed=42): `hard05_parse_int` (wrong output), `hard11_lru2` (compile),
-`hard12_baseconv` (wrong output), `hard14_eval_rpn` (compile).
-Failing even after 4-turn repair: `hard11_lru2`, `hard14_eval_rpn`.
+Failing tasks at t1: `hard05_parse_int` (wrong output), `hard11_lru2` (compile),
+`hard12_baseconv` (wrong output), `hard14_eval_rpn` (compile). The repair loop recovers
+all four, each in 2 turns.
+
+The residual-boundary objective is therefore well-defined: learn a boundary that lets the
+frozen model solve those four tasks in **1 turn** instead of 2 (recovering the repair loop's
+100% at single-turn cost).
 
 ### Important methodology finding
 - **Thinking-mode bug (fixed):** Qwen4 is a reasoning model; by default it burns the token
