@@ -22,7 +22,8 @@ Per-task (passes of 5 seeds):
 
 ## Focused significance tests (paired, 12 fresh seeds each)
 - **hard09:** stock 0/12 -> treatment **12/12 (100%)**; all 12 pairs fail->pass.
-- **hard11:** pending (running).
+- **hard11:** stock 5/12 -> treatment **7/12**; paired 5 fail->pass vs 3 pass->fail (directional, not
+  decisive at n=12; the 5-seed sweep showed 1/5 -> 5/5 on its seeds).
 
 ## Measurement noise
 - Same-seed stock re-run on this config reproduces the baseline exactly (per-seed drift = 0).
