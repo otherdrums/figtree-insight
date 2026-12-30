@@ -59,6 +59,18 @@ def reward_sparse(task, client, model, insight, layer, seed=0):
     return (r.tests_passed or 0) / r.tests_total
 
 
+def _shape(per: list[float], shape: str) -> float:
+    if not per:
+        return -100.0
+    if shape == "min":
+        return float(min(per))
+    if shape == "worst":
+        k = max(1, len(per) // 10)
+        worst = sorted(per)[:k]
+        return float(np.mean(worst))
+    return float(np.mean(per))
+
+
 def reward_dense(task, client, model, insight, layer, shape="mean"):
     """Dense reward: teacher-forced logprob of the gold solution, shaped.
 
@@ -77,17 +89,60 @@ def reward_dense(task, client, model, insight, layer, shape="mean"):
         )
         lp = r["logprobs"][0]
         per = lp.get("per_token") or []
-        if not per:
-            return -100.0
-        if shape == "min":
-            return float(min(per))
-        if shape == "worst":
-            k = max(1, len(per) // 10)
-            worst = sorted(per)[:k]
-            return float(np.mean(worst))
-        return float(np.mean(per))
+        return _shape(per, shape)
     finally:
         client.clear()
+
+
+def contrast_for(task, bad_continuations, shape):
+    """Contrastive reward fn: shaped gold logprob minus shaped logprob of the
+    model's OWN failing response for the same prompt (recorded from a stock
+    run). Pushes the boundary to suppress the failure it actually produces,
+    instead of only pulling toward the gold - figtree-delta-style refinement."""
+
+    def fn(t, client, model, insight, layer):
+        bad = bad_continuations.get(t.id)
+        if bad is None:
+            return reward_dense(t, client, model, insight, layer, shape=shape)
+        client.apply(vector=insight, layer=layer)
+        try:
+            r = client.logprob(
+                pairs=[
+                    {"prompt": chat_prompt_for(t), "continuation": gold_continuation(t)},
+                    {"prompt": chat_prompt_for(t), "continuation": bad},
+                ]
+            )
+            g = _shape(r["logprobs"][0].get("per_token") or [], shape)
+            b = _shape(r["logprobs"][1].get("per_token") or [], shape)
+            return g - b
+        finally:
+            client.clear()
+
+    return fn
+
+
+def extract_bad_continuations(bad_dir, train_ids, bad_seeds):
+    """task_id -> the first failing raw response_text found in a stock run's events."""
+    import glob
+
+    bad: dict[str, str] = {}
+    for seed in bad_seeds:
+        for path in glob.glob(f"{bad_dir}/seed_{seed}/events.jsonl"):
+            for line in open(path):
+                ev = json.loads(line)
+                tid = ev.get("task_id")
+                if tid not in train_ids or tid in bad:
+                    continue
+                if ev.get("failure_mode") in (
+                    "compile_error",
+                    "wrong_output",
+                    "runtime_fail",
+                    "empty_response",
+                ):
+                    resp = (ev.get("turns") or [{}])[-1].get("response_text") or ""
+                    if resp.strip():
+                        bad[tid] = resp
+    return bad
 
 
 def evaluate(tasks, client, model, insight, layer, reward_fn):
@@ -115,6 +170,22 @@ def main() -> None:
         choices=["mean", "worst", "min"],
         default="mean",
         help="dense-reward shaping (worst = mean of worst 10% of tokens)",
+    )
+    ap.add_argument(
+        "--bad-dir",
+        default=None,
+        help="stock run dir (seed_*/events.jsonl) whose failing responses become "
+        "contrast targets: reward = shaped(gold) - shaped(model's own fail)",
+    )
+    ap.add_argument(
+        "--bad-seeds",
+        default="730608542",
+        help="comma-separated seeds scanned for failing responses in --bad-dir",
+    )
+    ap.add_argument(
+        "--init",
+        default=None,
+        help="npy vector to resume SPSA from (delta-only under a --base, else full)",
     )
     ap.add_argument("--iterations", type=int, default=30)
     ap.add_argument("--lr", type=float, default=0.5)
@@ -161,6 +232,12 @@ def main() -> None:
     reward_fn = (
         reward_sparse if args.reward == "sparse" else partial(reward_dense, shape=args.reward_shape)
     )
+    if args.reward == "dense" and args.bad_dir:
+        bad_cont = extract_bad_continuations(
+            args.bad_dir, train_ids, [s.strip() for s in args.bad_seeds.split(",") if s.strip()]
+        )
+        print(json.dumps({"contrast_targets": sorted(bad_cont)}))
+        reward_fn = contrast_for(None, bad_cont, args.reward_shape)
 
     rng = np.random.default_rng(args.seed)
 
@@ -219,6 +296,22 @@ def main() -> None:
 
     def make_insight(wv: np.ndarray) -> np.ndarray:
         return (base_vec + make_delta(wv)).astype(np.float32)
+
+    # resume support: --init carries the previously trained DELTA (or full
+    # vector when no --base); projected into the SPSA subspace when ranked
+    if args.init:
+        init_vec = np.load(args.init).astype(np.float32).reshape(-1)
+        if init_vec.size == pert_dim:
+            w = init_vec.copy()
+        elif init_vec.size == dim:
+            w = (B.T @ init_vec).astype(np.float32) if args.rank else init_vec.copy()
+            if args.rank:
+                w = w[: args.rank].astype(np.float32)
+        else:
+            raise SystemExit(
+                f"--init dim {init_vec.size} matches neither subspace {pert_dim} nor model {dim}"
+            )
+        print(json.dumps({"resumed_from": args.init, "w_norm": round(float(np.linalg.norm(w)), 3)}))
 
     insight = make_insight(w)
 
