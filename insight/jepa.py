@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -15,12 +16,17 @@ from bench.runner import load_tasks, run_task
 def _ngram_features(
     text: str, n_feats: int = 8192, device: torch.device | None = None
 ) -> torch.Tensor:
-    """Deterministic character n-gram hashing -> sparse feature vector."""
+    """Deterministic character n-gram hashing -> sparse feature vector.
+
+    NOTE: uses crc32, NOT Python's built-in hash() — that one is salted per
+    process (PYTHONHASHSEED) and would make features non-reproducible across
+    runs and saved models unusable in a new process.
+    """
     x = np.zeros(n_feats, dtype=np.float32)
     t = text.lower()
     for n in (1, 2, 3, 4):
         for i in range(len(t) - n + 1):
-            h = hash(t[i : i + n]) & 0x7FFFFFFF
+            h = zlib.crc32(t[i : i + n].encode("utf-8")) & 0x7FFFFFFF
             x[h % n_feats] += 1.0
     norm = np.linalg.norm(x) + 1e-9
     out = torch.from_numpy(x / norm).float()

@@ -154,7 +154,10 @@ def main() -> None:
     # true gradient; in a rank-k subspace that improves to ~1/sqrt(k).
     if args.rank and args.rank > 0:
         B = rng.standard_normal((dim, args.rank)).astype(np.float32)
-        B /= np.linalg.norm(B, axis=0, keepdims=True) + 1e-9
+        # QR-orthonormalize so the subspace basis is uncorrelated (SPSA probes
+        # every direction with equal norm)
+        B, _ = np.linalg.qr(B, mode="reduced")
+        B = B.astype(np.float32)
         w = np.zeros(args.rank, dtype=np.float32)
 
         def make_insight(wv: np.ndarray) -> np.ndarray:

@@ -138,8 +138,7 @@ def _compile_and_test(
     with tempfile.TemporaryDirectory(prefix="figtree-insight-") as td:
         src = Path(td) / "main.c"
         src.write_text(code)
-        cmd = [c if c != "main.c" else str(src) if False else c for c in task.compile_cmd]
-        # ensure main.c path and output path are in temp dir
+        # map "main.c" -> temp src path and "main" -> temp binary path
         cmd = []
         out = str(Path(td) / "main")
         for c in task.compile_cmd:
