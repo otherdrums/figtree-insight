@@ -81,12 +81,43 @@ requests for bookkeeping; the actual steering comes from the applied boundary.)
 ### 3) Insight store (control host)
 
 - SQLite (`insight/schema.sql`) + one `.npy` tensor per insight.
-- Tables: `insights` (kind: `boundary|shortcut|kv_prefix`; status:
+- Tables: `insights` (kind: `boundary|composite|shortcut|kv_prefix`; status:
   `active|candidate|rejected|retired`; utility/stats), `trajectories`, `turns`,
-  `edges` (`shortcut_for|derived_from|supports_task|near_duplicate_of|promoted_from`),
-  `metrics`.
+  `edges` (`shortcut_for|derived_from|supports_task|near_duplicate_of|promoted_from|
+  compose_of`), `metrics`.
 - Dedupe: cosine threshold against stored tensors (`find_near_duplicates`).
 - Retrieval: top-k by utility score (simple v0.1; embedding-based retrieval planned).
+
+### 3.5) Insight graph / composition (implemented — `insight/graph.py`)
+
+Single-task boundaries are leaves. An unseen task maps to a **tree path** of
+stored boundaries, composed into one vector client-side — the server, its
+binary, and its numerics are untouched (the composed vector rides the exact
+same single-vector apply endpoint). The graph:
+
+- **Nodes**: `boundary` (per-task trained) and `composite` (chained) insights.
+- **Edges**: `compose_of`, weight = composition coefficient; **utility
+  propagation** credits every constituent in a path for each outcome of its
+  composite (`GraphStore.record_outcome`).
+- **Retrieval** (`GraphSpec.resolve`): explicit `compose_of` edges for known
+  composite tasks + a skill-tag fallback (`skills` map) for tasks the graph
+  never saw.
+- **Composition policies** (`compose`, chosen per node):
+  - `sum` — naive chain;
+  - `norm` — sum rescaled to the mean constituent norm (stays inside the
+    magnitude regime the leaves were validated at);
+  - `gs` — Gram-Schmidt chain: each later leaf has its in-span component with
+    earlier leaves removed before summing (fights geometric cancellation);
+  - `delta` — **chained refinement**: SPSA residual trained *on top of* the
+    applied sum (`learn.py --base`), i.e. the composite node is learned
+    conditioned on its constituents, the way figtree shortcuts refine a
+    parent context.
+- The **no-cancellation question** is measured empirically per task:
+  `pass(chain)` vs `max(pass(constituents alone))` — see
+  `scripts/run_graph.py`, which runs each arm as a 5-seed sweep under
+  identical conditions and emits `cancellation.json`.
+- Composite evaluation suite: `data/tasks/composite.jsonl` (chained-skill
+  tasks unseen in any training run) + `data/graphs/composite-spec.json`.
 
 ### 4) Learners (control host; all on the Quadro GPU where torch is involved)
 
@@ -148,9 +179,13 @@ Boundary **training is in progress**; no verified lift is claimed yet.
 5. **Treat** — `scripts/run_treatment.py` applies the boundary, runs the same
    5-seed suite, and diffs stock vs treatment; `/insights/clear` restores
    baseline afterwards.
-6. **Distill** (future) — multi-turn successes become shortcut-insight training
+6. **Chain** — for an unseen task, `insight/graph.py` resolves a path of stored
+   boundaries and composes it (sum/norm/gs) or trains a delta on top (`--base`);
+   `scripts/run_graph.py` runs the arms and compares against the same-seed stock
+   baseline; outcomes propagate utility along `compose_of` edges.
+7. **Distill** (future) — multi-turn successes become shortcut-insight training
    data; promote only on heldout improvement.
-7. **Re-benchmark / compare** — `bench.cli compare` side-by-side summaries;
+8. **Re-benchmark / compare** — `bench.cli compare` side-by-side summaries;
    outcomes recorded via `scripts/record_exp.py` into `results/experiments.jsonl`
    and summarized in `results/INDEX.md`.
 
