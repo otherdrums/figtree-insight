@@ -33,10 +33,17 @@ without ever updating model weights.
 - **Control-vector flat buffer:** `llama_set_adapter_cvec(ctx, data, len, n_embd, L0, L1)` wants
   a FLAT `n_embd * n_layer` buffer, layer L at offset `(L-1)*n_embd`. A bare n_embd vector
   silently lands on layer 1. `data==nullptr` clears.
-- **logprob in a handler thread crashes the server.** A raw `llama_process`/`llama_synchronize`
-  from an HTTP handler is not thread-safe here (crash in httplib worker). Must run on the main
-  loop via a `SERVER_TASK_TYPE_LOGPROB` task (mirror the embedding/LoRA path:
-  `post_embeddings` -> task -> slot decode -> `llama_get_logits_ith`).
+- **logprob in a handler thread crashes the server.** DONE: `/insights/logprob` is implemented
+  as `SERVER_TASK_TYPE_LOGPROB` on the main loop (mirrors the embedding path; reads logits at
+  `SLOT_STATE_DONE_PROMPT` via `llama_get_logits_ith`). Two extra gotchas found on the way:
+  1. Every task type needs a case in `process_single_task()` (server-context.cpp) or it is
+     silently dropped and the handler blocks forever in `wait_for_all`.
+  2. Chat servers cap logits outputs at `n_parallel` via `server_output_limits()`
+     (`n_outputs_max`). The task requests one output per scored token, so the limit was
+     bumped to 512 (`FIGTREE_LOGPROB_MAX_OUTPUTS`) and logits are flagged ONLY at
+     continuation positions (`batch.set_output` in the prompt-done block).
+  3. `GGML_CUDA_FA_QUANTS` must include `q8_0-q5_0` (launcher uses `-ctk q8_0 -ctv q5_0`) or
+     FlashAttention falls back to f16 K/V conversion (slow + different numerics).
 - **Batch-layer embd-prefix injection is a dead end** (mixed embd+token batches rejected;
   embd-input is vision-only). Control vectors are the correct mechanism.
 - **Seed-dependent variance:** hard05/09/11/12/14 flip pass/fail with the seed. Always compare
@@ -53,11 +60,15 @@ without ever updating model weights.
 - Docs: `README.md`, `ARCHITECTURE.md`, `THEORY.md`, `ATTRIBUTION.md`, `DATA.md`, `DEMO.md`, `RESULTS.md`.
 
 ## Next steps (in order)
-1. Implement `/insights/logprob` as a **task type on the main loop** (dense teacher-forced
-   logprob of the gold continuation under the applied boundary). This is the linchpin.
-2. Train a boundary (SPSA or JEPA) against that dense reward on the 4 failing tasks.
-3. Run the clean experiment: stock single-turn vs boundary single-turn, seed=42, hard15.
-4. Optionally validate patched-no-insight == unpatched-stock at the benchmark level (should be
+1. ~~Implement `/insights/logprob` as a task type on the main loop~~ DONE and verified
+   (Paris -1.09 vs London -6.91; n_scored == token count; zero-cvec == baseline).
+2. 5-seed stock baseline (`bench.cli sweep`, seeds 730608542,710864062,859516007,242281076,
+   988695348) — running now; identifies the stable failure set for training.
+3. Train a boundary (dense-reward SPSA, `insight/learn.py --reward dense`) on the stable
+   failures using the gold-solution logprob as reward.
+4. 5-seed treatment sweep (same binary, same seeds, boundary applied via `/insights/apply`)
+   vs the stock sweep — the clean single-turn comparison.
+5. Optionally validate patched-no-insight == unpatched-stock at the benchmark level (should be
    bit-identical by construction — patch is additive; zero-cvec == baseline already shown).
 
 ## Operational details
