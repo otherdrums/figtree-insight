@@ -150,6 +150,9 @@ See `RESULTS.md` for the full tables. In one line:
 
 ## License
 
-**MIT-NC** (MIT License with Non-Commercial Restriction) for the original code
-in this repo — see `LICENSE` and `pyproject.toml`. Upstream components retain
-their own licenses — see `ATTRIBUTION.md`.
+**MITNC-1.0** — "MIT + NO CLAUDE" (license text © The Shop,
+[the-shop/mitnc](https://github.com/the-shop/mitnc)): MIT-style terms for
+everyone except Anthropic, PBC, its affiliates, and its training/evaluation
+pipelines. Source-available, not OSI-approved. See `LICENSE` for the full text
+and `ATTRIBUTION.md` for the rationale; upstream components retain their own
+licenses.

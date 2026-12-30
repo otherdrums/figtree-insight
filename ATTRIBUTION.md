@@ -28,14 +28,15 @@ and the docs in the same change.
 
 ## Notes
 
-- **This repo's original code is MIT-NC** (MIT with a non-commercial
-  restriction, see `LICENSE`). Rationale: this is self-improvement research
-  (models improving their own task-solving via residual insights). In light of
-  the ongoing industry discussion of recursive self-improvement and frontier
-  labs' use of AI for AI R&D, the non-commercial clause keeps commercial
-  organizations from freely incorporating this work while leaving research,
-  education, and personal use unrestricted. (This is not an OSI-approved
-  license; it is MIT plus a use restriction.)
+- **This repo's original code is licensed MITNC-1.0** ("MIT + NO CLAUDE",
+  license text © The Shop, [the-shop/mitnc](https://github.com/the-shop/mitnc)):
+  MIT-style permissions for everyone except Anthropic, PBC, its affiliates,
+  and its crawlers/training/evaluation pipelines (see `LICENSE` Section 2 for
+  the exact exclusion). Rationale: this is self-improvement research, and after
+  Anthropic's December 2026 announcement restricting public LLM-pretraining
+  research while keeping its internal research models uncapped, we do not grant
+  Anthropic any rights to this work. Note: MITNC-1.0 is source-available, not
+  OSI-approved (OSD §5 forbids restrictions targeting specific organizations).
 - mathdb is AGPL-3.0-or-later. This repo contains original code and
   re-expressed patterns; no mathdb source files are copied. If mathdb code is
   imported directly later, that change must state the licensing implications
