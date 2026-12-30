@@ -31,18 +31,18 @@ lives in the external boundary and the insight store.
 | Piece | Status |
 |---|---|
 | Crystal-layer boundary injection (`/insights/{register,apply,clear}`) | ✅ verified — zero vector == baseline (bit-identical greedy); a random non-zero vector steers logits |
-| Dense reward endpoint (`/insights/logprob`, teacher-forced logprob of a continuation under the applied boundary) | ✅ verified — " Paris" ≈ −1.09 vs " London" ≈ −6.91 for "The capital of France is"; `n_scored` matches token count |
-| Stock baseline (authoritative) | ✅ measured — 5-seed single-turn sweep on hard15: **mean 70.7%** (see `RESULTS.md`) |
-| Dense-reward SPSA training (`insight/learn.py --reward dense`) | 🔶 in progress — machinery verified, no verified lift yet |
-| JEPA predictor (`insight/jepa.py`, n-gram hash → small MLP → boundary) | 🔶 in progress — GPU training works (Quadro); REINFORCE with the sparse pass/fail reward is degenerate, dense upgrade pending |
+| Dense reward endpoint (`/insights/logprob`, teacher-forced logprob of a continuation under the applied boundary) | ✅ verified — per-token logprobs; anchors " Paris" ≈ −1.09 vs " London" ≈ −6.91 |
+| Stock baseline (authoritative) | ✅ measured — 5-seed single-turn sweep on hard15: **mean 66.7%** (see `RESULTS.md`) |
+| Dense-reward SPSA training (`insight/learn.py --reward dense`) | ✅ works — rank-32 worst-token SPSA produced the boundaries used in the treatment result |
+| **Treatment-vs-stock 5-seed single-turn comparison** | ✅ **DONE — +12.0pt** (66.7% → 78.7%, every seed improved; hard09 0/12 → 12/12 focused) |
+| JEPA predictor (`insight/jepa.py`, n-gram hash → small MLP → boundary) | 🧱 built — GPU training works (Quadro); REINFORCE still on the sparse reward, dense upgrade is the obvious next sprint |
 | Reward surrogate + collector (`insight/collect.py`, `insight/surrogate.py`) | 🧱 built — local gradient estimates so the inference box isn't hammered; not yet trained |
 | BYOL encoder pretrain (`insight/pretrain.py`) | ✅ runs on the Quadro GPU — but with 15 tasks the representation collapses (loss → ~1e-6); needs more data, demo only |
-| Treatment sweep runner (`scripts/run_treatment.py`) | 🧱 built — applies a boundary, runs the 5-seed suite, diffs vs stock |
-| Treatment-vs-stock 5-seed single-turn comparison | ⏳ pending — the headline experiment (not yet run) |
+| Treatment sweep runner (`scripts/run_treatment.py`) | ✅ used — per-task boundary retrieval, diffs vs stock, per-seed dirs |
 
-Channels that look done here are verified against the live server API; the
-training loop is the last mile. See `HANDOFF.md` for the current-state resume
-and `server/patch/STATUS.md` for patch-level detail.
+Final numbers and the full per-technique trail: `RESULTS.md`, `results/INDEX.md`,
+`results/experiments.jsonl`. Current-state resume: `HANDOFF.md`; patch-level
+detail: `server/patch/STATUS.md`.
 
 ## What this repo contains
 
@@ -114,19 +114,23 @@ a sweep additionally writes `per_task_matrix.csv`, `aggregate.json`, `aggregate.
 
 See `RESULTS.md` for the full tables. In one line:
 
-- **Authoritative stock baseline** (final server binary with the q8_0–q5_0
-  FlashAttention vector kernel): 5-seed single-turn sweep on hard15 —
-  **mean pass rate 70.7%**, per-seed 73.3 / 73.3 / 66.7 / 66.7 / 73.3.
-  Stable failures (the training targets): `hard05`, `hard14`, `hard09`, `hard11`.
-- Earlier "seed=42 → 73.3% t1 / 100% t4" numbers, the "60% baseline", and
-  "+20pt / +26.7pt" deltas are **superseded** (pre-FA-kernel rebuild binary,
-  thinking-mode bug, and multi-turn repair-loop deltas — see the
-  "Superseded" section of `RESULTS.md` for the reasons).
+- **Authoritative stock baseline** (final server binary, q8_0–q5_0 FlashAttention
+  kernel, NCMOE=12): 5-seed single-turn sweep on hard15 — **mean pass rate 66.7%**
+  (60.0 / 60.0 / 73.3 / 73.3 / 66.7). Training targets: `hard05`, `hard09`,
+  `hard11`, `hard14` (stable failures on this config).
+- **Treatment (per-task residual boundaries)**: same sweep, same seeds —
+  **78.7% = +12.0pt**, every seed improved; hard09 0/5→5/5 (focused 0/12→12/12),
+  hard11 1/5→5/5. Noise floor on this config: exact baseline reproduction.
+- An earlier NCMOE=16 baseline of 70.7% and all results on that config are
+  **superseded** (moving 4 MoE layers to the GPU — a +60% speed change — shifted
+  borderline-task numerics). Older "seed=42 73.3%/100%" and "60% baseline"
+  numbers are also superseded for the reasons listed in `RESULTS.md`.
 
 ## What's next
 
-1. Finish **dense-reward SPSA training** against the gold-solution logprob on the
-   stable failure set (`insight/learn.py --reward dense`) — in progress.
+1. Fix the remaining failures: `hard05` and `hard14` boundaries improve
+   worst-token logprob but don't cross the pass/fail cliff — try longer training,
+   per-layer choice, or contrastive (fail-vs-gold) rewards.
 2. Move the **JEPA predictor** to the dense reward (it currently optimizes a
    sparse pass/fail reward, which is degenerate); the BYOL pretrain gives a
    warm start once there's enough task data.

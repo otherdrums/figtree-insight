@@ -43,7 +43,8 @@ ever updating model weights.
    `{pairs:[{prompt,continuation}]}` → summed teacher-forced logsoftmax over the
    continuation, under the currently **applied** boundary. Anchors:
    " Paris" ≈ −1.09 vs " London" ≈ −6.91 for "The capital of France is";
-   `n_scored` == continuation token count; zero-cvec == baseline confirmed.
+   `n_scored` == continuation token count; **per-token logprobs returned**
+   (`per_token`) for reward shaping; zero-cvec == baseline confirmed.
 3. Model facts: n_layer=40, n_embd=2048, crystal_layer_default=24 (= round(0.6·40)).
 4. **Thinking-mode bug fixed (critical).** Qwen4 is a reasoning model; without
    `reasoning_effort: "none"` it burns the token budget on `reasoning_content`
@@ -63,7 +64,7 @@ ever updating model weights.
    - `insight/store.py` — SQLite store + tensors, dedupe, utility.
    - `bench/` — runner/sweep/validate/report; sweeps emit per-task matrices.
    - `scripts/run_treatment.py` — the treatment arm: apply boundary,
-     5-seed suite, stock-vs-treatment delta table (built, unused yet).
+     5-seed suite, stock-vs-treatment delta table (**used for the +12.0pt result**; supports `--boundaries <json>` for per-task retrieval).
    - `scripts/record_exp.py` + `results/experiments.jsonl` + `results/INDEX.md`
      — the experiment notebook.
 6. Control host now has CUDA torch on the Quadro (torch 2.16.0+cu132; PyTorch
@@ -92,6 +93,26 @@ ever updating model weights.
 - **Sparse reward is degenerate** (zero gradient on all-fail tasks). Always
   use the dense logprob reward for SPSA. `insight/jepa.py` still uses sparse —
   moving it to dense is pending work.
+- **Reward construction (three stacked bugs, all fixed — do not regress):**
+  1. The logprob endpoint must tokenize with `parse_special=true` (ChatML markers
+     as special tokens; false makes 18-token prompts into 42 subword tokens).
+  2. No trailing `\n` after the `<|im_start|>assistant` marker (costs the correct
+     first token ~30 nats).
+  3. The continuation must be the **fenced** gold (`"```c\n" + gold + "\n```"`),
+     not the bare code — the model emits the fence.
+  `insight/learn.py`'s `chat_prompt_for` / `gold_continuation` encode all three.
+- **Reward shaping**: mean per-token logprob is swamped by certain tokens;
+  `--reward-shape worst` (worst 10%) is what produced the working boundaries.
+  `--shape min` is sharper but noisier.
+- **Joint reward cancels across tasks**: a single boundary trained on the mean
+  over heterogeneous tasks sacrifices some (observed: hard05 d=−0.05 while
+  hard14 d=+1.58). Train **per-task boundaries** (one `--train-ids <one id>`
+  SPSA run each). Keep rank-32 (`--rank 32`): full-dim SPSA crawls
+  (~1/√2048 gradient alignment) and mean-reward full-dim gets norm ≈ 0.01 in 40
+  iters vs per-task rank-32 ≈ 1.1–1.9.
+- **NCMOE changes numerics**: `-ncmoe` (MoE layers on CPU) 16→12 gave +60%
+  generation speed but shifted borderline-task results (baseline 70.7%→66.7%).
+  Any CPU↔GPU placement change → redo baselines. Final config: NCMOE=12.
 - **Seed variance is real**: several tasks flip per seed. Always 5-seed
   sweeps and same-seed comparisons; single-seed numbers are anecdotes.
 - `insight/trainer.py` is **stale** (predates the live client API — its
@@ -101,26 +122,28 @@ ever updating model weights.
 - Repo files: patches live in `server/patch/`; the patched source tree and
   builds are **outside this repo** (see `server/HANDOFF.local.md`).
 
-## Pending work, in order
+## Next sprint (in order)
 
-1. **Train a boundary** (in progress): `insight/learn.py --reward dense` on
-   `--train-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn`
-   (the stable failures). Heldout ≈ everything else.
-2. **Run the 5-seed treatment sweep** via `scripts/run_treatment.py`
-   (`--boundary <trained .npy> --stock-dir results/runs/baseline-hard15-t1-5seed`;
-   same seeds, same binary). Record the delta table in `RESULTS.md` and the
-   notebook (`scripts/record_exp.py`) — this is the headline.
+1. **hard05 / hard14 still fail (0/5)** despite their boundaries improving
+   worst-token logprob. Ideas: longer SPSA (60→200 iters), `--reward-shape min`,
+   contrastive reward (raise gold-logprob vs the model's own failing output),
+   different crystal layer, or larger norm cap.
+2. **Store ↔ server integration**: boundaries currently live as `.npy` files and
+   a JSON map; wire the insight store (`insight/store.py` register/retrieve) to
+   `/insights/{register,apply?insight_id}` and per-task retrieval by similarity,
+   so outcomes update utility scores (`update_utility`) — the FigTree loop.
 3. **JEPA on the dense reward** — replace the REINFORCE sparse loop in
    `insight/jepa.py` with apply→logprob scoring (reuse `learn.py`'s
    `reward_dense`), then train on the Quadro GPU.
-4. **Feed the reward surrogate** — use `insight/collect.py` to harvest samples
-   (run when the inference box is idle), fit with `insight/surrogate.py`, and
-   point SPSA's gradient estimates at it.
-5. Optional cross-check worth having: patched-no-insight vs stock at the
+4. **Reward surrogate on the Quadro** — `insight/collect.py` harvest (run when
+   the inference box is idle), fit with `insight/surrogate.py`, point SPSA
+   gradient estimates at it (recalibrate every K iters).
+5. **Ablations for the paper trail**: layer choice (12/24/32), rank (16/32/64),
+   `--reward-shape mean|worst|min` on one task (hard09) with paired significance
+   tests — each as its own technique row.
+6. Optional cross-check worth having: patched-no-insight vs stock at the
    benchmark level (should be bit-identical by construction; zero-cvec ==
    baseline already shown).
-6. Shortcut distillation (`shortcut_for` edges + training from multi-turn
-   success trajectories) after a single-turn gain lands.
 
 ## Repo layout (quick map)
 

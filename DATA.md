@@ -31,28 +31,32 @@ python3 -m bench.validate --tasks data/tasks/hard15.jsonl   # expect: ok 15/15
 ### Measured stock pass rates (authoritative)
 
 5-seed single-turn sweep, seeds 730608542 / 710864062 / 859516007 / 242281076 /
-988695348, final server binary (q8_0–q5_0 FA vector kernel), `reasoning_effort="none"`,
-temperature 0.2. Raw data: `results/runs/baseline-hard15-t1-5seed/` (gitignored).
+988695348, final server config (q8_0–q5_0 FA vector kernel, NCMOE=12),
+`reasoning_effort="none"`, temperature 0.2. Raw data:
+`results/runs/baseline-hard15-t1-5seed-ncmoe12/` (gitignored).
 
 | task | passes | failure modes across seeds |
 |---|---:|---|
 | hard01_ring_buffer | 5/5 | — |
-| hard02_csv_field | 3/5 | wrong_output ×2 |
+| hard02_csv_field | 1/5 | compile_error ×3, runtime_fail ×1 |
 | hard03_rle | 5/5 | — |
 | hard04_brackets | 5/5 | — |
 | hard05_parse_int | **0/5** | wrong_output ×5 |
 | hard06_word_freq | 5/5 | — |
 | hard07_transpose | 5/5 | — |
 | hard08_rle_decode | 5/5 | — |
-| hard09_dedupe_sorted | **1/5** | compile_error ×4 |
+| hard09_dedupe_sorted | **0/5** | compile_error ×5 |
 | hard10_palindrome_words | 5/5 | — |
-| hard11_lru2 | **2/5** | compile_error ×3, wrong_output ×1 |
-| hard12_baseconv | 4/5 | wrong_output ×1 |
+| hard11_lru2 | **1/5** | compile_error ×4 |
+| hard12_baseconv | 3/5 | wrong_output ×2 |
 | hard13_uniq_c | 5/5 | — |
 | hard14_eval_rpn | **0/5** | compile_error ×5 |
-| hard15_longest_word | 3/5 | compile_error ×2 |
+| hard15_longest_word | 5/5 | — |
 
-Mean pass rate **70.7%** (per-seed 73.3 / 73.3 / 66.7 / 66.7 / 73.3).
+Mean pass rate **66.7%** (per-seed 60.0 / 60.0 / 73.3 / 73.3 / 66.7). With
+per-task trained residual boundaries the same sweep scores **78.7% (+12.0pt)**;
+see `RESULTS.md`. An earlier NCMOE=16 baseline (70.7%) is superseded (the
+NCMOE change altered borderline-task numerics).
 
 ### Train / heldout split
 

@@ -12,16 +12,21 @@ Conventions:
 - All bench runs: `reasoning_effort=none`, fixed seeds, temp 0.2, same server binary.
 - Multi-turn repair-loop numbers are harness capability, NOT residual-insight gains; never mix the two.
 
-## Authoritative baselines (final binary, q8_0-q5_0 FA kernel)
+## Authoritative baselines (final config: q8_0-q5_0 FA kernel, NCMOE=12)
 
 | arm | technique | config | result | rundir |
 |---|---|---|---|---|
-| stock | stock-baseline | hard15 t1, 5 seeds | **70.7%** (73.3/73.3/66.7/66.7/73.3) | `results/runs/baseline-hard15-t1-5seed` |
+| stock | stock-baseline | hard15 t1, 5 seeds | **66.7%** (60/60/73.3/73.3/66.7) | `results/runs/baseline-hard15-t1-5seed-ncmoe12` |
+| insight | **per-task v2 boundaries** | rank-32 worst-token SPSA per failing task | **78.7% (+12.0pt)**, every seed improved | `results/runs/treatment-v2-hard15-t1-5seed-pertask` |
 
-Per-task passes (of 5 seeds): hard01 5/5 · hard02 3/5 · hard03 5/5 · hard04 5/5 · hard05 0/5 ·
-hard06 5/5 · hard07 5/5 · hard08 5/5 · hard09 1/5 · hard10 5/5 · hard11 2/5 · hard12 4/5 ·
-hard13 5/5 · hard14 0/5 · hard15 3/5.
+Per-task passes (of 5 seeds, stock): hard01 5/5 · hard02 1/5 · hard03 5/5 · hard04 5/5 · hard05 0/5 ·
+hard06 5/5 · hard07 5/5 · hard08 5/5 · hard09 0/5 · hard10 5/5 · hard11 1/5 · hard12 3/5 ·
+hard13 5/5 · hard14 0/5 · hard15 5/5.
+Treatment deltas: hard09 0/5→5/5, hard11 1/5→5/5, others unchanged (no heldout degradation).
+Focused (12 paired seeds): hard09 **0/12→12/12**; hard11 5/12→7/12.
 Training set (stable failures): hard05, hard09, hard11, hard14.
+Superseded: the NCMOE=16-era baseline (70.7%) and all v1-boundary results — see the
+"Superseded" section below.
 
 ## Techniques tried
 
@@ -33,7 +38,7 @@ Training set (stable failures): hard05, hard09, hard11, hard14.
 | insight | dense-spsa worstk | rank-32, worst-10% token reward, 60 iters | reward -2.60->-2.46; boundary norm 0.86; **treatment sweep delta 0.0pt** (70.7%==70.7%) | per-task: +1 hard12/15, -1 hard02/09; joint reward cancels across tasks |
 | insight | per-task worstk | rank-32 worst-k SPSA per task (hard05/09/11/14) | treatment 5-seed sweep: **+1.3pt** (70.7->72.0); hard09 1/5->4/5 | per-task gains 5-8 nats worst-token; heldout noise -1/-2 |
 | insight | hard09 focused | 12 fresh seeds, paired stock vs boundary | **stock 1/12 (8.3%) -> treatment 9/12 (75.0%)**; paired 9 False->True vs 1 True->False | first statistically meaningful effect (McNemar 9 vs 1) |
-| insight | noise floor + hard11 focused | same-seed stock rerun; hard11 12-seed paired | ncmoe12 baseline reproduces EXACTLY (0 drift); hard11 focused running | v1 hard11 boundary negative; v2 shows 1/5->5/5 in sweep |
+| insight | noise floor + hard11 focused v2 | same-seed stock rerun (correct stock-dir); hard11 12-seed paired | noise floor **zero drift [0,0,0,0,0]**; hard11 5/12->7/12 (paired 5 False->True vs 3 True->False — directional) | v1 hard11 boundary was negative (overfit); v2 fixes it |
 | insight | per-task v2 (bug-fixed reward) | fenced gold + no-trailing-nl + parse_special fixes; 4 per-task rank-32 boundaries | **+12.0pt**: 66.7% -> 78.7%, every seed improved; hard09 0/5->5/5, hard11 1/5->5/5 | corrected-reward boundaries; hard05/hard14 still 0/5 |
 | insight | hard09 focused v2 | 12 seeds paired | **0/12 -> 12/12 (100%)**, paired 12 False->True | perfect flip |
 | insight | surrogate-spsa | reward surrogate (collect.py samples + surrogate.py fit) to estimate gradients locally on the Quadro | not yet run | built |
@@ -42,6 +47,10 @@ Training set (stable failures): hard05, hard09, hard11, hard14.
 
 ## Superseded / invalid (do not cite)
 
+- **NCMOE=16 era**: the 70.7% baseline, the v1 per-task boundaries, and every
+  technique row before "per-task v2" were measured on NCMOE=16; moving 4 MoE
+  layers to the GPU (NCMOE 16→12, +60% speed) shifted borderline-task numerics
+  (same-seed baseline moved to 66.7%). All of those rows are history.
 - Pre-FA-kernel numbers (seed=42: t1 73.3%, t4 100%): measured before the q8_0-q5_0
   FlashAttention kernel was compiled in (f16 K/V fallback → different numerics).
 - Any "+20pt"/"+26.7pt" deltas: multi-turn repair-loop differences, not residual insight.

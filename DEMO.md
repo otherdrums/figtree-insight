@@ -3,7 +3,7 @@
 A concrete walkthrough that uses the actual code in this repo. Two phases:
 (1) reproduce the **stock baseline**, (2) exercise the **insight channel** a
 third party can verify: injection correctness, dense reward, boundary training,
-and (pending) the treatment-vs-stock comparison.
+and the completed treatment-vs-stock comparison.
 
 ## Preconditions
 
@@ -48,9 +48,9 @@ python3 -m bench.cli sweep \
 ```
 
 Outputs: per-seed `summary.md/json`, and at the sweep root
-`per_task_matrix.csv`, `aggregate.json`, `aggregate.md`. On the reference server
-binary this lands at a **mean 70.7% pass rate** (per-seed 73.3/73.3/66.7/66.7/73.3)
-with stable failures `hard05`, `hard14`, `hard09`, `hard11`.
+`per_task_matrix.csv`, `aggregate.json`, `aggregate.md`. On the reference server config this lands at
+a **mean 66.7% pass rate** (per-seed 60/60/73.3/73.3/66.7) with the stable
+failure set `hard05`, `hard09`, `hard11`, `hard14`.
 
 ## Phase 2 — insight channel
 
@@ -113,16 +113,16 @@ python3 -m insight.collect \
 python3 -m insight.pretrain --tasks data/tasks/hard15.jsonl --device cuda --out results/jepa_pretrained.pt
 ```
 
-### 2.3 Treatment sweep (the pending headline experiment)
+### 2.3 Treatment sweep (the headline experiment, completed on the reference config)
 
 ```bash
 python3 scripts/run_treatment.py \
   --tasks data/tasks/hard15.jsonl \
   --endpoint http://<inference-server>:<dev-port> \
   --model <MODEL_GGUF_ID_OR_PATH> \
-  --boundary results/boundary.dense.npy \
-  --stock-dir results/runs/baseline-hard15-t1-5seed \
-  --out results/runs/treatment-hard15-t1-5seed
+  --boundaries results/runs/boundaries-per-task-v2.json \
+  --stock-dir results/runs/baseline-hard15-t1-5seed-ncmoe12 \
+  --out results/runs/treatment-v2-hard15-t1-5seed-pertask
 ```
 
 This applies the boundary via `/insights/apply`, runs the **same 5 seeds**
@@ -130,19 +130,19 @@ under identical conditions (same binary, prompts, temperature), clears the
 boundary in a `finally` block, and writes a stock-vs-treatment delta table
 (`comparison.md` + `aggregate.json`).
 
-**Record it honestly:**
+**Reference result (already measured):**
 
 ```bash
 python3 scripts/record_exp.py \
-  --technique dense-spsa-boundary --arm insight \
-  --config "hard15 t1, 5 seeds, dense SPSA boundary @ layer 24" \
-  --result "<mean pass + delta vs 70.7% stock>" \
-  --rundir results/runs/treatment-hard15-t1-5seed
+  --technique per-task-v2 --arm insight \
+  --config "hard15 t1, 5 seeds, per-task rank-32 worst-token SPSA boundaries" \
+  --result "delta +12.0pt: stock 66.7% -> treatment 78.7%, every seed improved" \
+  --rundir results/runs/treatment-v2-hard15-t1-5seed-pertask
 ```
 
-⚠️ **No lift is claimed yet** — this comparison has not been completed. When it
-is, the honest statement is the single-turn delta (mean pass rate, tokens,
-failure modes) under identical conditions. Multi-turn repair results are a
+The measured statement: single-turn delta under identical conditions
+(66.7% -> 78.7%, +12.0pt; hard09 0/5->5/5, hard11 1/5->5/5; noise floor =
+exact baseline reproduction). Multi-turn repair results are a
 different capability and must not be presented as insight gains.
 
 ### 2.4 Predictor (optional, in progress)
