@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 
 from bench.report import summarize_results, write_reports
-from bench.runner import load_tasks, run_suite
+from bench.runner import load_tasks, run_task
 from insight.client import InsightServerClient
 
 SEEDS = [730608542, 710864062, 859516007, 242281076, 988695348]
