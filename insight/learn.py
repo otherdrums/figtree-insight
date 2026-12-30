@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -50,11 +51,16 @@ def reward_sparse(task, client, model, insight, layer, seed=0):
     return (r.tests_passed or 0) / r.tests_total
 
 
-def reward_dense(task, client, model, insight, layer):
-    """Dense reward: mean teacher-forced logprob of the gold solution per token.
+def reward_dense(task, client, model, insight, layer, shape="mean"):
+    """Dense reward: teacher-forced logprob of the gold solution, shaped.
 
     Smooth in the boundary vector (logits -> logsoftmax), so SPSA gets a real
     gradient even where every sampled completion fails (unlike the sparse reward).
+
+    shape:
+      "mean"  - mean per-token logprob (swamped by already-certain tokens)
+      "worst" - mean of the worst 10% of tokens (targets what the model gets wrong)
+      "min"   - the single worst token (max-loss token; sharpest failing-token signal)
     """
     client.apply(vector=insight, layer=layer)
     try:
@@ -62,8 +68,16 @@ def reward_dense(task, client, model, insight, layer):
             pairs=[{"prompt": chat_prompt_for(task), "continuation": task.gold_solution}]
         )
         lp = r["logprobs"][0]
-        n = lp.get("n_scored") or 0
-        return lp["logprob"] / n if n else -100.0
+        per = lp.get("per_token") or []
+        if not per:
+            return -100.0
+        if shape == "min":
+            return float(min(per))
+        if shape == "worst":
+            k = max(1, len(per) // 10)
+            worst = sorted(per)[:k]
+            return float(np.mean(worst))
+        return float(np.mean(per))
     finally:
         client.clear()
 
@@ -88,6 +102,12 @@ def main() -> None:
     ap.add_argument("--model", required=True)
     ap.add_argument("--layer", type=int, default=None)
     ap.add_argument("--reward", choices=["dense", "sparse"], default="dense")
+    ap.add_argument(
+        "--reward-shape",
+        choices=["mean", "worst", "min"],
+        default="mean",
+        help="dense-reward shaping (worst = mean of worst 10% of tokens)",
+    )
     ap.add_argument("--iterations", type=int, default=30)
     ap.add_argument("--lr", type=float, default=0.5)
     ap.add_argument("--delta", type=float, default=1.0)
@@ -123,7 +143,9 @@ def main() -> None:
     heldout = [t for t in tasks if t.id not in train_ids]
     print(f"train={[t.id for t in train]} heldout={[t.id for t in heldout]}")
 
-    reward_fn = reward_sparse if args.reward == "sparse" else reward_dense
+    reward_fn = (
+        reward_sparse if args.reward == "sparse" else partial(reward_dense, shape=args.reward_shape)
+    )
 
     rng = np.random.default_rng(args.seed)
 
