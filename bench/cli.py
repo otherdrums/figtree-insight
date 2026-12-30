@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .runner import load_tasks, run_suite
 from .report import write_reports, summarize_results
+from .sweep import cmd_sweep
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -17,6 +18,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     insight_ids = []
     if args.insights:
         from insight.store import InsightStore
+
         store = InsightStore(args.insights)
         # simple v1: pick top utility insights globally (task-specific retrieval later)
         recs = store.list_insights(status="active")[: args.top_k]
@@ -25,6 +27,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     system_hint = None
     if args.hints_file:
         import json as _json
+
         hints = _json.loads(Path(args.hints_file).read_text())
         # v1: global hints joined
         if isinstance(hints, list):
@@ -41,6 +44,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         max_tokens=args.max_tokens,
         insight_ids=insight_ids,
         system_hint=system_hint,
+        seed=args.seed,
     )
     run_meta = {
         "tasks": args.tasks,
@@ -51,11 +55,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         "temperature": args.temperature,
         "max_tokens": args.max_tokens,
         "split": args.split,
+        "seed": args.seed,
     }
     paths = write_reports(results, args.out, run_meta=run_meta)
     print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
     s = summarize_results(results)
-    print(f"pass_rate={s['pass_rate']:.1f}% mean_tokens={s['mean_tokens']} mean_turns_success={s['mean_turns_success']}")
+    print(
+        f"pass_rate={s['pass_rate']:.1f}% mean_tokens={s['mean_tokens']} mean_turns_success={s['mean_turns_success']}"
+    )
     return 0
 
 
@@ -65,16 +72,22 @@ def cmd_compare(args: argparse.Namespace) -> int:
         obj = json.loads(Path(p).read_text())
         summaries.append((p, obj))
     # print simple table
-    print("| mode | pass_rate | mean_tokens | median_tokens | mean_turns(success) | mean_wall_s | success_only_mean_tokens | insight_used% |")
+    print(
+        "| mode | pass_rate | mean_tokens | median_tokens | mean_turns(success) | mean_wall_s | success_only_mean_tokens | insight_used% |"
+    )
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
     for path, obj in summaries:
         modes = obj.get("modes", {})
         for mode, s in modes.items():
             if mode == "all" and len(modes) > 1:
                 continue
+
             def f(v):
                 return "" if v is None else (f"{v:.2f}" if isinstance(v, float) else str(v))
-            print(f"| {mode} | {f(s.get('pass_rate'))}% | {f(s.get('mean_tokens'))} | {f(s.get('median_tokens'))} | {f(s.get('mean_turns_success'))} | {f(s.get('mean_wall_s'))} | {f(s.get('success_only_mean_tokens'))} | {f(s.get('insight_used_pct'))}% |")
+
+            print(
+                f"| {mode} | {f(s.get('pass_rate'))}% | {f(s.get('mean_tokens'))} | {f(s.get('median_tokens'))} | {f(s.get('mean_turns_success'))} | {f(s.get('mean_wall_s'))} | {f(s.get('success_only_mean_tokens'))} | {f(s.get('insight_used_pct'))}% |"
+            )
     return 0
 
 
@@ -91,9 +104,16 @@ def main() -> None:
     r.add_argument("--max-tokens", type=int, default=1536)
     r.add_argument("--split", default=None)
     r.add_argument("--limit", type=int, default=None)
-    r.add_argument("--insights", default=None, help="Path to insight store (enables treatment mode)")
+    r.add_argument(
+        "--seed", type=int, default=42, help="Sampling seed (deterministic at temperature 0)"
+    )
+    r.add_argument(
+        "--insights", default=None, help="Path to insight store (enables treatment mode)"
+    )
     r.add_argument("--top-k", type=int, default=1)
-    r.add_argument("--hints-file", default=None, help="JSON file with distilled text hints (text-insight mode)")
+    r.add_argument(
+        "--hints-file", default=None, help="JSON file with distilled text hints (text-insight mode)"
+    )
     r.add_argument("--out", required=True)
     r.set_defaults(func=cmd_run)
 
@@ -101,9 +121,25 @@ def main() -> None:
     c.add_argument("summaries", nargs="+")
     c.set_defaults(func=cmd_compare)
 
+    sw = sub.add_parser("sweep")
+    sw.add_argument("--tasks", required=True)
+    sw.add_argument("--endpoint", required=True)
+    sw.add_argument("--model", required=True)
+    sw.add_argument("--mode", default="baseline")
+    sw.add_argument("--max-turns", type=int, default=4)
+    sw.add_argument("--temperature", type=float, default=0.2)
+    sw.add_argument("--max-tokens", type=int, default=1536)
+    sw.add_argument("--split", default=None)
+    sw.add_argument("--limit", type=int, default=None)
+    sw.add_argument(
+        "--seeds", required=True, help="Comma-separated sampling seeds (e.g. 11,42,777,2024,31337)"
+    )
+    sw.add_argument("--out", required=True)
+    sw.set_defaults(func=cmd_sweep)
+
     args = ap.parse_args()
     raise SystemExit(args.func(args))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

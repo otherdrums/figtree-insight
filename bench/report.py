@@ -19,10 +19,13 @@ def summarize_results(results: list[TaskResult], *, mode: str | None = None) -> 
     n = len(rs)
     succ = [r for r in rs if r.success]
     failures = [r for r in rs if not r.success]
+
     def avg(vals):
         return mean(vals) if vals else None
+
     def med(vals):
         return median(vals) if vals else None
+
     failure_modes: dict[str, int] = {}
     for r in failures:
         k = r.failure_mode or "unknown"
@@ -60,7 +63,9 @@ def summarize_results(results: list[TaskResult], *, mode: str | None = None) -> 
     }
 
 
-def write_reports(results: list[TaskResult], out_dir: str | Path, *, run_meta: dict[str, Any] | None = None) -> dict[str, Path]:
+def write_reports(
+    results: list[TaskResult], out_dir: str | Path, *, run_meta: dict[str, Any] | None = None
+) -> dict[str, Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     # jsonl events
@@ -70,7 +75,25 @@ def write_reports(results: list[TaskResult], out_dir: str | Path, *, run_meta: d
             f.write(json.dumps(asdict(r), ensure_ascii=False) + "\n")
     # per-task csv
     csv_path = out / "per_task.csv"
-    fields = ["task_id","mode","model_id","success","turns_to_solution","loops_to_solution","model_calls","tokens_in_total","tokens_out_total","wall_ms_total","wall_ms_model","wall_ms_compile_test","compile_ok","tests_passed","tests_total","failure_mode","insight_ids"]
+    fields = [
+        "task_id",
+        "mode",
+        "model_id",
+        "success",
+        "turns_to_solution",
+        "loops_to_solution",
+        "model_calls",
+        "tokens_in_total",
+        "tokens_out_total",
+        "wall_ms_total",
+        "wall_ms_model",
+        "wall_ms_compile_test",
+        "compile_ok",
+        "tests_passed",
+        "tests_total",
+        "failure_mode",
+        "insight_ids",
+    ]
     with csv_path.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
@@ -93,14 +116,36 @@ def write_reports(results: list[TaskResult], out_dir: str | Path, *, run_meta: d
         for k, v in run_meta.items():
             lines.append(f"- **{k}**: {v}")
         lines.append("")
-    lines += ["## Side-by-side", "", "| mode | pass_rate | mean_tokens | median_tokens | mean_turns(success) | median_turns(success) | mean_wall_s | success_only_mean_tokens | success_only_mean_wall_s | insight_used% | failure_modes |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
+    lines += [
+        "## Side-by-side",
+        "",
+        "| mode | pass_rate | mean_tokens | median_tokens | mean_turns(success) | median_turns(success) | mean_wall_s | success_only_mean_tokens | success_only_mean_wall_s | insight_used% | failure_modes |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+    ]
+
     def fmt(v):
         return "" if v is None else (f"{v:.2f}" if isinstance(v, float) else str(v))
+
     for m in modes:
         s = summaries[m]
-        lines.append(f"| {m} | {fmt(s['pass_rate'])}% | {fmt(s['mean_tokens'])} | {fmt(s['median_tokens'])} | {fmt(s['mean_turns_success'])} | {fmt(s['median_turns_success'])} | {fmt(s['mean_wall_s'])} | {fmt(s['success_only_mean_tokens'])} | {fmt(s['success_only_mean_wall_s'])} | {fmt(s['insight_used_pct'])}% | {json.dumps(s['failure_modes'])} |")
-    lines += ["", "## Per-task", "", "| task | mode | success | turns | tokens_total | wall_s | failure |", "|---|---|---:|---:|---:|---:|---|"]
+        lines.append(
+            f"| {m} | {fmt(s['pass_rate'])}% | {fmt(s['mean_tokens'])} | {fmt(s['median_tokens'])} | {fmt(s['mean_turns_success'])} | {fmt(s['median_turns_success'])} | {fmt(s['mean_wall_s'])} | {fmt(s['success_only_mean_tokens'])} | {fmt(s['success_only_mean_wall_s'])} | {fmt(s['insight_used_pct'])}% | {json.dumps(s['failure_modes'])} |"
+        )
+    lines += [
+        "",
+        "## Per-task",
+        "",
+        "| task | mode | success | turns | tokens_total | wall_s | failure |",
+        "|---|---|---:|---:|---:|---:|---|",
+    ]
     for r in results:
-        lines.append(f"| {r.task_id} | {r.mode} | {int(r.success)} | {r.turns_to_solution or ''} | {r.tokens_in_total + r.tokens_out_total} | {r.wall_ms_total/1000:.2f} | {r.failure_mode or ''} |")
+        lines.append(
+            f"| {r.task_id} | {r.mode} | {int(r.success)} | {r.turns_to_solution or ''} | {r.tokens_in_total + r.tokens_out_total} | {r.wall_ms_total / 1000:.2f} | {r.failure_mode or ''} |"
+        )
     (out / "summary.md").write_text("\n".join(lines) + "\n")
-    return {"events": events, "csv": csv_path, "json": out / "summary.json", "md": out / "summary.md"}
+    return {
+        "events": events,
+        "csv": csv_path,
+        "json": out / "summary.json",
+        "md": out / "summary.md",
+    }
