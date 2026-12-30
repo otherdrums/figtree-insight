@@ -38,9 +38,18 @@ def gold_continuation(task) -> str:
     return "```c\n" + task.gold_solution + "\n```"
 
 
-def reward_sparse(task, client, model, insight, layer, seed=0):
+def apply_insight(client, insight, layers):
+    """Apply a flat boundary spanning `layers` (single layer or multi-layer chain)."""
+    flat = np.asarray(insight, dtype=np.float32).reshape(-1)
+    if len(layers) == 1:
+        client.apply(vector=flat, layer=layers[0])
+    else:
+        client.apply_chain(flat, list(layers))
+
+
+def reward_sparse(task, client, model, insight, layers, seed=0):
     """Sparse reward: fraction of hidden tests passed on a one-turn generation."""
-    client.apply(vector=insight, layer=layer)
+    apply_insight(client, insight, layers)
     try:
         r = run_task(
             task,
@@ -71,7 +80,7 @@ def _shape(per: list[float], shape: str) -> float:
     return float(np.mean(per))
 
 
-def reward_dense(task, client, model, insight, layer, shape="mean"):
+def reward_dense(task, client, model, insight, layers, shape="mean"):
     """Dense reward: teacher-forced logprob of the gold solution, shaped.
 
     Smooth in the boundary vector (logits -> logsoftmax), so SPSA gets a real
@@ -82,7 +91,7 @@ def reward_dense(task, client, model, insight, layer, shape="mean"):
       "worst" - mean of the worst 10% of tokens (targets what the model gets wrong)
       "min"   - the single worst token (max-loss token; sharpest failing-token signal)
     """
-    client.apply(vector=insight, layer=layer)
+    apply_insight(client, insight, layers)
     try:
         r = client.logprob(
             pairs=[{"prompt": chat_prompt_for(task), "continuation": gold_continuation(task)}]
@@ -100,11 +109,11 @@ def contrast_for(task, bad_continuations, shape, max_bad=2):
     from related tasks in the graph). Pushing gold up while suppressing the
     records - figtree-delta refinement applied to failure records."""
 
-    def fn(t, client, model, insight, layer):
+    def fn(t, client, model, insight, layers):
         bads = (bad_continuations.get(t.id) or [])[:max_bad]
         if not bads:
-            return reward_dense(t, client, model, insight, layer, shape=shape)
-        client.apply(vector=insight, layer=layer)
+            return reward_dense(t, client, model, insight, layers, shape=shape)
+        apply_insight(client, insight, layers)
         try:
             pairs = [{"prompt": chat_prompt_for(t), "continuation": gold_continuation(t)}]
             pairs += [{"prompt": chat_prompt_for(t), "continuation": b} for b in bads]
@@ -160,12 +169,12 @@ def load_bad_file(path, bad: dict[str, list[str]], max_per_task=3):
     return bad
 
 
-def evaluate(tasks, client, model, insight, layer, reward_fn):
+def evaluate(tasks, client, model, insight, layers, reward_fn):
     """Mean reward over tasks; for the sparse fn also returns pass count."""
     rewards = []
     passed = 0
     for t in tasks:
-        rw = reward_fn(t, client, model, insight, layer)
+        rw = reward_fn(t, client, model, insight, layers)
         rewards.append(rw)
         if reward_fn is reward_sparse and rw >= 1.0:
             passed += 1
@@ -179,6 +188,14 @@ def main() -> None:
     ap.add_argument("--endpoint", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--layer", type=int, default=None)
+    ap.add_argument(
+        "--layers",
+        default=None,
+        help="comma list of crystal layers for a JOINT multi-layer boundary "
+        "(e.g. 12,24,36). The SPSA vector spans all listed layers and is applied "
+        "as one chain via the server's multi-layer apply - trained as a unit so "
+        "it cannot cancel. Overrides --layer.",
+    )
     ap.add_argument("--reward", choices=["dense", "sparse"], default="dense")
     ap.add_argument(
         "--reward-shape",
@@ -241,8 +258,14 @@ def main() -> None:
     model = args.model
     caps = client.capabilities()
     dim = caps.get("n_embd", 2048)
-    layer = args.layer or caps.get("crystal_layer_default", 24)
-    print(json.dumps({"dim": dim, "layer": layer, "caps": caps}))
+    if args.layers:
+        layers = [int(x) for x in args.layers.split(",") if x.strip()]
+        if len(set(layers)) != len(layers):
+            raise SystemExit("--layers must have distinct indices")
+    else:
+        layers = [args.layer or caps.get("crystal_layer_default", 24)]
+    dim_total = dim * len(layers)
+    print(json.dumps({"dim": dim, "layers": layers, "dim_total": dim_total, "caps": caps}))
 
     tasks = load_tasks(args.tasks)
     train_ids = {x.strip() for x in args.train_ids.split(",") if x.strip()}
@@ -270,7 +293,7 @@ def main() -> None:
     # In 2048 dims a random SPSA direction captures only ~1/sqrt(2048) of the
     # true gradient; in a rank-k subspace that improves to ~1/sqrt(k).
     if args.rank and args.rank > 0:
-        B = rng.standard_normal((dim, args.rank)).astype(np.float32)
+        B = rng.standard_normal((dim_total, args.rank)).astype(np.float32)
         # QR-orthonormalize so the subspace basis is uncorrelated (SPSA probes
         # every direction with equal norm)
         B, _ = np.linalg.qr(B, mode="reduced")
@@ -282,17 +305,17 @@ def main() -> None:
 
         pert_dim = args.rank
     else:
-        w = np.zeros(dim, dtype=np.float32)
+        w = np.zeros(dim_total, dtype=np.float32)
 
         def make_delta(wv: np.ndarray) -> np.ndarray:
             return wv.astype(np.float32)
 
-        pert_dim = dim
+        pert_dim = dim_total
 
     # Optional chained-refinement base: SPSA trains a residual delta on top of a
     # fixed composition of already-trained boundaries (figtree graph edge).
     # insight = base + delta; the base is applied on every evaluation.
-    base_vec = np.zeros(dim, dtype=np.float32)
+    base_vec = np.zeros(dim_total, dtype=np.float32)
     base_parts: list[tuple[str, float]] = []
     if args.base:
         for spec in args.base.split(","):
@@ -306,8 +329,10 @@ def main() -> None:
             else:
                 path = spec
             v = np.load(path).astype(np.float32).reshape(-1)
-            if v.size != dim:
-                raise SystemExit(f"--base {path}: dim {v.size} != model dim {dim}")
+            if v.size != dim_total:
+                raise SystemExit(
+                    f"--base {path}: dim {v.size} != chain dim {dim_total} (layers {layers})"
+                )
             base_vec = base_vec + coeff * v
             base_parts.append((path, coeff))
         print(
@@ -328,13 +353,13 @@ def main() -> None:
         init_vec = np.load(args.init).astype(np.float32).reshape(-1)
         if init_vec.size == pert_dim:
             w = init_vec.copy()
-        elif init_vec.size == dim:
+        elif init_vec.size == dim_total:
             w = (B.T @ init_vec).astype(np.float32) if args.rank else init_vec.copy()
             if args.rank:
                 w = w[: args.rank].astype(np.float32)
         else:
             raise SystemExit(
-                f"--init dim {init_vec.size} matches neither subspace {pert_dim} nor model {dim}"
+                f"--init dim {init_vec.size} matches neither subspace {pert_dim} nor chain {dim_total}"
             )
         print(json.dumps({"resumed_from": args.init, "w_norm": round(float(np.linalg.norm(w)), 3)}))
 
@@ -344,8 +369,8 @@ def main() -> None:
     for it in range(args.iterations):
         d = rng.standard_normal(pert_dim).astype(np.float32)
         d /= np.linalg.norm(d) + 1e-9
-        rp = evaluate(train, client, model, make_insight(w + args.delta * d), layer, reward_fn)[0]
-        rm = evaluate(train, client, model, make_insight(w - args.delta * d), layer, reward_fn)[0]
+        rp = evaluate(train, client, model, make_insight(w + args.delta * d), layers, reward_fn)[0]
+        rm = evaluate(train, client, model, make_insight(w - args.delta * d), layers, reward_fn)[0]
         grad = (rp - rm) / (2 * args.delta) * d
         w = w + args.lr * grad
         w = w.astype(np.float32)
@@ -353,7 +378,7 @@ def main() -> None:
         if n > args.norm_cap:
             w *= args.norm_cap / n
         insight = make_insight(w)
-        r_cur = evaluate(train, client, model, insight, layer, reward_fn)[0]
+        r_cur = evaluate(train, client, model, insight, layers, reward_fn)[0]
         if r_cur > best[1]:
             best = (insight.copy(), r_cur)
         rec = {
@@ -366,6 +391,7 @@ def main() -> None:
             "delta_norm": round(float(np.linalg.norm(make_delta(w))), 4),
             "base_norm": round(float(np.linalg.norm(base_vec)), 4),
             "rank": args.rank,
+            "layers": layers,
             "tag": args.tag,
         }
         print(json.dumps(rec))
@@ -381,14 +407,19 @@ def main() -> None:
         print(json.dumps({"saved_delta": delta_path}))
     print(
         json.dumps(
-            {"saved": args.out, "train_reward": r_best, "norm": float(np.linalg.norm(insight))}
+            {
+                "saved": args.out,
+                "layers": layers,
+                "train_reward": r_best,
+                "norm": float(np.linalg.norm(insight)),
+            }
         )
     )
 
     if args.checkpoint_pass:
-        pr = evaluate(train, client, model, insight, layer, reward_sparse)
+        pr = evaluate(train, client, model, insight, layers, reward_sparse)
         print(json.dumps({"train_pass_one_turn": f"{pr[1]}/{pr[2]}"}))
-        hr = evaluate(heldout, client, model, insight, layer, reward_sparse)
+        hr = evaluate(heldout, client, model, insight, layers, reward_sparse)
         print(json.dumps({"heldout_pass_one_turn": f"{hr[1]}/{hr[2]}"}))
 
 

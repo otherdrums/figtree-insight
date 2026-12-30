@@ -36,7 +36,7 @@ handlers = """        GGML_ASSERT(dynamic_cast<server_task_result_apply_lora*>(r
         res->ok(json{
             {"ok", true},
             {"patch", "figtree-insight-v1"},
-            {"supports", json::array({"register", "apply", "clear"})},
+            {"supports", json::array({"register", "apply", "apply-multi", "clear"})},
             {"n_layer", n_layer},
             {"n_embd", llama_model_n_embd_inp(this->ctx_server.model_tgt)},
             {"crystal_layer_default", crystal},
@@ -90,6 +90,32 @@ handlers = """        GGML_ASSERT(dynamic_cast<server_task_result_apply_lora*>(r
                 const float * sp = reinterpret_cast<const float *>(decoded.data());
                 vec.assign(sp, sp + decoded.size() / sizeof(float));
                 layer = body.at("layer").get<int>();
+            } else if (body.contains("vectors")) {
+                // multi-layer chain: [{"layer": l, "vector_b64": b64}, ...] summed
+                // into ONE flat buffer, one cvec call over [lo, hi]. This is the
+                // no-cancellation composition: all slots are trained/deployed as
+                // a unit instead of summing independent boundaries afterwards.
+                const int n_embd_m = llama_model_n_embd_inp(this->ctx_server.model_tgt);
+                const int n_layer_m = llama_model_n_layer(this->ctx_server.model_tgt);
+                std::vector<float> flatm((size_t) n_embd_m * (size_t) (n_layer_m - 1), 0.0f);
+                int lo = n_layer_m, hi = -1;
+                for (const auto & item : body.at("vectors")) {
+                    const int il = item.at("layer").get<int>();
+                    if (il < 1 || il >= n_layer_m) throw std::runtime_error("layer out of [1, n_layer) in vectors");
+                    std::string decoded = base64::decode(item.at("vector_b64").get<std::string>());
+                    const float * sp = reinterpret_cast<const float *>(decoded.data());
+                    std::vector<float> v(sp, sp + decoded.size() / sizeof(float));
+                    if ((int) v.size() != n_embd_m) throw std::runtime_error("vector dim != n_embd in vectors");
+                    for (size_t k = 0; k < (size_t) n_embd_m; k++) {
+                        flatm[(size_t) (il - 1) * (size_t) n_embd_m + k] += v[k];
+                    }
+                    lo = std::min(lo, il); hi = std::max(hi, il);
+                }
+                if (hi < 0) throw std::runtime_error("empty vectors list");
+                const int err = llama_set_adapter_cvec(this->ctx_server.ctx_tgt, flatm.data(), flatm.size(), n_embd_m, lo, hi);
+                if (err != 0) throw std::runtime_error("llama_set_adapter_cvec failed");
+                res->ok(json{{"ok", true}, {"layers", json::array({lo, hi})}, {"n_embd", n_embd_m}, {"n_layer", n_layer_m}});
+                return res;
             } else {
                 vec = body.at("vector").get<std::vector<float>>();
                 layer = body.at("layer").get<int>();

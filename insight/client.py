@@ -47,20 +47,53 @@ class InsightServerClient:
         )
 
     def apply(
-        self, *, insight_id: str | None = None, vector: np.ndarray | None = None, layer: int
+        self,
+        *,
+        insight_id: str | None = None,
+        vector: np.ndarray | None = None,
+        vectors: list[tuple[int, np.ndarray]] | None = None,
+        layer: int | None = None,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {"layer": layer}
-        if insight_id is not None:
+        """Apply one boundary (insight_id|vector) or a multi-layer chain (vectors).
+
+        vectors: list of (layer, n_embd float32 vector). The server sums them into
+        one flat buffer and installs a single control vector spanning the layers —
+        the no-cancellation composition path (joint search, single call).
+        """
+        payload: dict[str, Any] = {}
+        if vectors is not None:
+            payload["vectors"] = [
+                {
+                    "layer": int(l),
+                    "vector_b64": base64.b64encode(
+                        np.asarray(v, dtype=np.float32).reshape(-1).tobytes()
+                    ).decode("ascii"),
+                }
+                for l, v in vectors
+            ]
+        elif insight_id is not None:
             payload["insight_id"] = insight_id
+            if layer is not None:
+                payload["layer"] = layer
         elif vector is not None:
             vec = np.asarray(vector, dtype=np.float32).reshape(-1)
             payload["vector_b64"] = base64.b64encode(vec.tobytes()).decode("ascii")
+            payload["layer"] = layer
         else:
-            raise ValueError("insight_id or vector required")
+            raise ValueError("vectors, insight_id, or vector required")
         return self._post("/insights/apply", payload)
 
     def clear(self) -> dict[str, Any]:
         return self._post("/insights/clear", {})
+
+    def apply_chain(self, flat: np.ndarray, layers: list[int]) -> dict[str, Any]:
+        """Apply a flat (k*n_embd,) vector as per-layer slices — multi-layer chain."""
+        flat = np.asarray(flat, dtype=np.float32).reshape(-1)
+        if len(layers) == 1:
+            return self.apply(vector=flat, layer=layers[0])
+        n = flat.size // len(layers)
+        assert flat.size == n * len(layers), "flat size must be len(layers) * n_embd"
+        return self.apply(vectors=[(l, flat[i * n : (i + 1) * n]) for i, l in enumerate(layers)])
 
     def logprob(self, *, pairs: list[dict[str, str]]) -> dict[str, Any]:
         """Teacher-forced logprob of continuations given prompts.

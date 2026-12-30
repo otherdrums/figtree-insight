@@ -22,10 +22,13 @@ from insight.client import InsightServerClient
 STOCK_SEEDS = [730608542, 710864062, 859516007, 242281076, 988695348]
 
 
-def run_one(t, endpoint, model, seed, client=None, boundary=None, layer=None):
+def run_one(t, endpoint, model, seed, client=None, boundary=None, layer=None, layers=None):
     applied = boundary is not None
     if applied:
-        client.apply(vector=boundary, layer=layer)
+        if layers and len(layers) > 1:
+            client.apply_chain(boundary, layers)
+        else:
+            client.apply(vector=boundary, layer=layer)
     try:
         r = run_task(
             t,
@@ -59,14 +62,21 @@ def main() -> None:
         help="stock 5-seed sweep dir matched to the CURRENT server config (diffs compare against it)",
     )
     ap.add_argument("--out", required=True)
+    ap.add_argument(
+        "--layers",
+        default=None,
+        help="comma list: apply the boundary as a multi-layer chain (flat npy spanning these layers)",
+    )
     args = ap.parse_args()
 
     client = InsightServerClient(args.endpoint)
     caps = client.capabilities()
     layer = caps.get("crystal_layer_default", 24)
     dim = caps.get("n_embd", 2048)
+    layers = [int(x) for x in args.layers.split(",")] if args.layers else None
     boundary = np.load(args.boundary).astype(np.float32)
-    assert boundary.shape == (dim,)
+    expected = (dim * len(layers),) if layers else (dim,)
+    assert boundary.shape == expected, f"boundary shape {boundary.shape} != {expected}"
 
     task = next(t for t in load_tasks(args.tasks) if t.id == args.task_id)
 
@@ -85,7 +95,10 @@ def main() -> None:
         noise_rec["rerun_passes"].append(passes)
         noise_rec["orig_passes"].append(orig)
         noise_rec["diffs"].append(passes - orig)
-        print(f"  seed {seed}: rerun {passes}/15 (orig {orig}) d={passes - orig:+d}", flush=True)
+        print(
+            f"  seed {seed}: rerun {passes}/{len(tasks_all)} (orig {orig}) d={passes - orig:+d}",
+            flush=True,
+        )
     (out / "noise_floor.json").write_text(json.dumps(noise_rec, indent=2) + "\n")
     print(f"  noise floor: {noise_rec['diffs']}", flush=True)
 
@@ -102,7 +115,14 @@ def main() -> None:
     for s in seeds:
         st = run_one(task, args.endpoint, args.model, s)
         tr = run_one(
-            task, args.endpoint, args.model, s, client=client, boundary=boundary, layer=layer
+            task,
+            args.endpoint,
+            args.model,
+            s,
+            client=client,
+            boundary=boundary,
+            layer=layer,
+            layers=layers,
         )
         s_pass += int(st)
         t_pass += int(tr)
