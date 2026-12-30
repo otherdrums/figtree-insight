@@ -34,3 +34,4 @@ server/FURNACE_BASE.local.md
 server/*.local.md
 .figtree/
 checkpoints/
+server/HANDOFF.local.md
