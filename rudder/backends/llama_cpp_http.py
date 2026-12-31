@@ -23,11 +23,11 @@ class InsightServerClient(SteeringBackend):
         self.retries = retries
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None):
-        """POST/GET with retries on transient server-side delays (e.g. our request
-        queued behind a long prompt processing job on a shared instance)."""
+        """POST/GET with retries on transient failures (server overload behind a
+        shared instance: read timeouts, connection errors, and 5xx responses)."""
         import time
 
-        last = None
+        last: Exception | None = None
         for attempt in range(self.retries + 1):
             try:
                 if method == "POST":
@@ -36,10 +36,18 @@ class InsightServerClient(SteeringBackend):
                     r = requests.get(f"{self.endpoint}{path}", timeout=self.timeout)
                 r.raise_for_status()
                 return r.json()
+            except requests.HTTPError as e:
+                # 5xx = transient server-side condition (overload, ctx-full) -> retry;
+                # 4xx = our request is wrong -> never retry
+                if e.response is not None and e.response.status_code >= 500:
+                    last = e
+                else:
+                    raise
             except (requests.ReadTimeout, requests.ConnectionError) as e:
                 last = e
-                if attempt < self.retries:
-                    time.sleep(10 * (attempt + 1))
+            if attempt < self.retries:
+                time.sleep(10 * (attempt + 1))
+        assert last is not None
         raise last
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:

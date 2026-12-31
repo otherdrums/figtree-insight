@@ -353,6 +353,14 @@ def main() -> None:
     )
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument(
+        "--ckpt-every",
+        type=int,
+        default=0,
+        help="save a resume checkpoint (full insight vector) every N iters "
+        "(0=off; resume with --init <out>.ckpt.npy and the same --seed; exact "
+        "for ranked runs because the subspace basis is seed-deterministic)",
+    )
+    ap.add_argument(
         "--timeout",
         type=int,
         default=300,
@@ -546,6 +554,10 @@ def main() -> None:
         if n > args.norm_cap:
             w *= args.norm_cap / n
         insight = make_insight(w)
+        if args.ckpt_every and (it + 1) % args.ckpt_every == 0:
+            ck = args.out + ".ckpt.npy"
+            np.save(ck, insight)
+            print(json.dumps({"ckpt": ck, "iter": it}))
         r_cur = evaluate(train, client, model, insight, layers, reward_fn, task_weights)[0]
         if r_cur > best[1]:
             best = (insight.copy(), r_cur)
