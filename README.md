@@ -11,7 +11,7 @@ predictor/learner on a separate control host trains a **residual boundary** — 
 per-layer control vector (llama.cpp `llama_adapter_cvec` machinery: residual
 `h_L += v` at a chosen "crystal" layer, default layer 24 of 40, `n_embd` 2048) —
 that is injected into the frozen model to improve its pass rate on C tasks and
-reduce turns-to-solution. **Model weights are never modified**; all learning
+reduce turns-to-solution. **Base model weights are frozen**; all learning
 lives in the external boundary and the insight store.
 
 ```

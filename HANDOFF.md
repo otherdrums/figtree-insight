@@ -9,7 +9,9 @@ below; operational machine details live in `rudder_server/HANDOFF.local.md`
 Frozen Qwen4-35B-A3B (Q3_XXS, Radeon VII server) + a small external
 learner (control host, Quadro T1000) that injects **residual steering
 vectors** (h_L += v, crystal layer default 24 of 40, n_embd 2048) to improve
-single-turn C-task pass rate — without ever updating model weights. The
+single-turn C-task pass rate — without ever training model weights (overlay
+artifacts only: residual vectors live; adapters/projectors probed in
+`docs/DESIGN.md`). The
 system is packaged as **rudder**: a methodology-agnostic substrate
 (backends/core) with learner plugins, and **rudder-server**: the llama.cpp
 overlay speaking the versioned protocol.
@@ -164,25 +166,35 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    1/5→5/5 with hard09 ≥4/5, zero holdout damage; plus paired focus both
    tasks. If the rank-32 basis projection leaks the ownership (documented
    approximation), retry rank 0 (full-dim).
-2. **Context-conditional predictor** — the 2026 steering literature (SVF,
+2. **Context-dependent task suite + context distillation** (agreed order;
+   design in `docs/DESIGN.md` §1): teacher = with-context logprobs vs student
+   = bare prompt + vector, zero server changes; worst-10% shaping; behavioral
+   arms required (KL alone overfits — comp02 gold-only precedent).
+3. **Adapter feasibility probe** (`docs/DESIGN.md` §2): hour-one MoE+quant
+   load test on the furnace tree, license source, speed/VRAM, scale-0 gate.
+   Kill cheaply if the MoE/IQ3_XXS conversion fails. Policy adopted: base
+   frozen, overlay artifacts allowed (wording updated repo-wide).
+4. **Second backend** (proves the SteeringBackend split): an HF/transformers
+   backend (local) — same contract, own identity gate; enabler for adapter
+   training, distillation on small models, and the surrogate
+   (`rudder/learners/collect.py`+`surrogate.py`, then point SPSA gradient
+   estimates at it, recalibrate every K iters).
+5. **Context-conditional predictor** — the 2026 steering literature (SVF,
    FineSteer) says static vectors misalign out of context; `rudder/learners/jepa.py`
    is the scaffold. Dense-reward it and train on the Quadro. Per the JEPA
    discussion: distract the target — predict SPSA-found (task → boundary)
    embedding pairs, not the utility scalar.
-3. **hard05 / hard14 on hard15**: re-try with the contrastive recipe that
+6. **hard05 / hard14 on hard15**: re-try with the contrastive recipe that
    worked on comp02 (200 iters, worst-shape, `--bad-dir` = own baseline
    events), possibly single-layer.
-4. **Second backend** (proves the SteeringBackend split): an HF/transformers
-   backend (local) — same contract, own identity gate; target the surrogate
-   too (`rudder/learners/collect.py`+`surrogate.py`, then point SPSA gradient
-   estimates at it, recalibrate every K iters).
-5. **Reputation/hygiene**: separate-`rudder-server` repo at the first stable
+7. **Reputation/hygiene**: separate-`rudder-server` repo at the first stable
    protocol tag (parked; PROTOCOL.md v3 sketches per-slot steering, insight
-   admission lists, conditional artifacts). Rename remaining docs branding
-   (README/ARCHITECTURE narrative) — subagent underway.
-6. Optional cross-check worth having: patched-no-insight vs stock at the
-   benchmark level (should be bit-identical by construction; zero-cvec ==
-   baseline already shown).
+   admission lists, conditional artifacts).
+8. **Projector op (abliteration)** — DEMOTED to future-proofing
+   (`docs/DESIGN.md` §3); no server patch until a policy-gated task set
+   exists. Optional cross-check whenever convenient: patched-no-insight vs
+   stock at the benchmark level (should be bit-identical by construction;
+   zero-cvec == baseline already shown).
 
 ## Repo layout (quick map)
 

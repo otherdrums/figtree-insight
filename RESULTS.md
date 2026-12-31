@@ -33,7 +33,7 @@ Per-task (passes of 5 seeds):
 - Per task: rank-32 SPSA, 60 iterations, worst-10%-token teacher-forced logprob reward on
   the fenced gold continuation under the exact chat-template prompt
   (`parse_special=true`, no trailing newline after the assistant marker).
-- Frozen weights never modified; the boundary is a control vector added at layer 24
+- Frozen base weights, overlay-only learning; the boundary is a control vector added at layer 24
   (0.6 x 40) only at generation time, retrieved per task.
 
 ## Superseded (do not cite)

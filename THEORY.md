@@ -4,7 +4,7 @@
 
 A frozen, code-capable LLM solves C tasks, but sometimes needs multiple turns,
 tokens, and retries. We want the *system* to get faster at similar tasks over
-time **without updating model weights**. All learning must live outside the
+time **without training model weights**. All learning must live outside the
 model, in artifacts we control and can inspect.
 
 ## Core mechanism: the residual boundary

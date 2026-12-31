@@ -4,7 +4,8 @@ The versioned wire contract between a rudder backend (the patched
 `llama-server`) and any rudder client/library. Additive to the stock
 chat/completion API; nothing else changes. The only model-touching primitive
 in the whole system is residual addition: `h_L ← h_L + v` (llama.cpp control
-vectors). Model weights are never modified.
+vectors). Base model weights are frozen; the protocol only ever applies
+runtime overlays (control vectors; future: adapter scales, projectors).
 
 - Route prefix: `/insights`
 - Layer convention: **1-based**, valid range `[1, n_layer)`. `crystal_layer_default
