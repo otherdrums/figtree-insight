@@ -66,3 +66,8 @@ Superseded: the NCMOE=16-era baseline (70.7%) and all v1-boundary results — se
 | cross-task failure-record contrast | 0/12, retrieved scored ABOVE gold (−0.84 gap) | records don't transfer as contrast targets |
 | own-failure contrast (scratch) | comp02 3/12, 2/12, 3/12 across draws; reward gap +1.1 | the reliable unseen-task recipe |
 | gold-only (200 iters) | 0/12 | positive channel alone doesn't cross |
+
+**M2/M3 (2026-12-30):**
+- balanced joint chain (hard11×3): global sweep **+12.0pt, zero holdout damage** (first composed artifact to match per-task); hard09 focus 8/12; hard11 leg still trades (4v4 shuffle).
+- comp02: multi-layer chain + contrast 0/12; parent-seeded multi-layer chain 0/12. Single-layer own-contrast (3/12) stays the only crossing on unseen tasks. Extra layers do not create transfer.
+- Remaining knob: per-layer *responsibility* in joint chains (each member owns a layer) instead of shared-layer gradients.
