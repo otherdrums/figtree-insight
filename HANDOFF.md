@@ -159,13 +159,20 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
 1. **Per-layer ownership in joint chains** (`--layer-owns id:layer,...`):
    each member task's gradient only updates the slices of the layers it owns —
    the fix for the hard11 dilution (M1/M2: hard09 dominates the shared
-   gradient). Implemented (`7a92295`) with 7/7 offline tests. **Live
-   verification IN FLIGHT**: training `joint-chain-owned` (hard09 owns 24,
-   hard11 owns 36, uniform weights, lr 1.0 — per-slice step == solo-run step,
-   gold-only worst, 200 iters, rank 32). Success = sweep protocol hard11
-   1/5→5/5 with hard09 ≥4/5, zero holdout damage; plus paired focus both
-   tasks. If the rank-32 basis projection leaks the ownership (documented
-   approximation), retry rank 0 (full-dim).
+   gradient). Implemented (`7a92295`) with 7/7 offline tests. **Verified,
+   first pass**: `joint-chain-owned` (hard09 owns 24, hard11 owns 36,
+   uniform weights lr 1.0, gold-only worst, 200 iters, rank 32) trained;
+   **mean-best froze at iter 16** (norm 0.22) — hard09's slice kept improving
+   (−3.04→~−2.9) while hard11's slice went flat (~−3.25→−3.3): its logprob
+   signal at layer 36 is near zero (solo hard11 at layer 24 reaches −2.7).
+   Two hypotheses: (a) layer misassignment — hard11's signal lives at 24
+   (its solo layer); (b) evaluation coupling — ownership decouples updates
+   but not evaluations (each task's reward is read on the full chain).
+   Focus on this artifact in flight (`focus-joint-owned-{hard09,hard11}`).
+   Next: retrain swapped `hard09→36, hard11→24` with per-task best saves
+   (selection flaw fixed in `c5f2a15`). Success = sweep protocol hard11
+   1/5→5/5 with hard09 ≥4/5, zero holdout damage. If the swap also fails,
+   test evaluation coupling with staged/alternating slice training.
 2. **Context-dependent task suite + context distillation** (agreed order;
    design in `docs/DESIGN.md` §1): teacher = with-context logprobs vs student
    = bare prompt + vector, zero server changes; worst-10% shaping; behavioral
