@@ -33,7 +33,7 @@
 ### 1) Frozen inference server
 
 - Base: `sixvolts/llamacpp-gfx906-furnace` @ `6546e4a` (`gfx906-perf` branch), built for Radeon VII.
-- Overlay: this repo's patch (`server/patch/insight-v2.diff` = control-vector
+- Overlay: this repo's patch (`rudder_server/patch/insight-v2.diff` = control-vector
   endpoints + logprob task) applied to a **separate build tree**; the base fork
   checkout is never modified. Binary name: `llama-server` built from the patched tree.
 - **No model weight mutation.** The frozen GGUF is read-only; all learned state
@@ -76,7 +76,7 @@ requests for bookkeeping; the actual steering comes from the applied boundary.)
   zeros elsewhere.
 - **Zero-vector == baseline** is the required non-destructive gate (verified).
 - Earlier designs (embedding-prefix rows; mixed embd+token batches) were rejected —
-  see `server/patch/STATUS.md` for why.
+  see `rudder_server/patch/STATUS.md` for why.
 
 ### 3) Insight store (control host)
 
@@ -151,7 +151,7 @@ follows directly from the graph-v2 measurement:
   ways (hard02 +3, hard12 +2, hard15 −2). Apply discipline is therefore a
   correctness rule: each site applies boundaries only in apply→run→clear
   transactions against its own server (the global-cvec race is documented in
-  `server/patch/STATUS.md`); pooled vectors are consumed as
+  `rudder_server/patch/STATUS.md`); pooled vectors are consumed as
   initialization/contrast input, never as blind global injection. Records
   remain the safe shared currency.
 
@@ -249,4 +249,4 @@ temperature, max-tokens, split, seed) in `summary.json`, plus per-turn events.
 For reproducible claims, additionally record: base-fork commit + patch hash
 (`/insights/capabilities`), model file hash, and the server launch flags —
 the FA quant pair `-ctk q8_0 -ctv q5_0` must match `GGML_CUDA_FA_QUANTS` in the
-build, otherwise numerics change (see `server/patch/STATUS.md`).
+build, otherwise numerics change (see `rudder_server/patch/STATUS.md`).

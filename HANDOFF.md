@@ -1,7 +1,7 @@
 # figtree-insight — handoff / current state
 
 Use this to resume work (including after context compaction). Ground truth
-below; operational machine details live in `server/HANDOFF.local.md`
+below; operational machine details live in `rudder_server/HANDOFF.local.md`
 (gitignored, never commit).
 
 ## Goal (one line)
@@ -121,8 +121,8 @@ ever updating model weights.
   `register_insight`/`props` calls don't exist in `client.py`). The active
   learner paths are `insight/learn.py` and `insight/jepa.py`. Don't wire docs
   or scripts to `trainer.py` without first syncing it to the client.
-- Repo files: patches live in `server/patch/`; the patched source tree and
-  builds are **outside this repo** (see `server/HANDOFF.local.md`).
+- Repo files: patches live in `rudder_server/patch/`; the patched source tree and
+  builds are **outside this repo** (see `rudder_server/HANDOFF.local.md`).
 
 ## Next sprint (in order)
 
@@ -151,10 +151,10 @@ ever updating model weights.
 
 ## Repo layout (quick map)
 
-- `server/patch/insight-v2.diff` — canonical combined overlay diff
+- `rudder_server/patch/insight-v2.diff` — canonical combined overlay diff
   (cvec endpoints + logprob task). `patch_cvec.py` + `patch_logprob_task.py` —
   reproducible application scripts. `STATUS.md` — patch-level findings.
-- `server/patch/insight-v1.patch` — v1 (embd-prefix) overlay; **superseded**
+- `rudder_server/patch/insight-v1.patch` — v1 (embd-prefix) overlay; **superseded**
   (see `insight_v1_reference.md`).
 - `bench/` — runner/sweep/validate/reports. `data/tasks/hard15.jsonl` — suite.
 - `insight/` — client, learn (SPSA), jepa (predictor), collect + surrogate
@@ -168,5 +168,5 @@ ever updating model weights.
 
 ## Operational details
 
-See `server/HANDOFF.local.md` (gitignored) for endpoints, paths, and the exact
+See `rudder_server/HANDOFF.local.md` (gitignored) for endpoints, paths, and the exact
 server launch/rebuild commands. Never commit those details.

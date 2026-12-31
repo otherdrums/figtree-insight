@@ -34,10 +34,10 @@ pinned base). It contains:
 Reproducible application scripts (apply in order on a base-fork build tree):
 
 ```bash
-python3 server/patch/patch_cvec.py          # 1) overlay: registry + endpoints
-python3 server/patch/patch_logprob_task.py  # 2) on top: SERVER_TASK_TYPE_LOGPROB
+python3 rudder_server/patch/patch_cvec.py          # 1) overlay: registry + endpoints
+python3 rudder_server/patch/patch_logprob_task.py  # 2) on top: SERVER_TASK_TYPE_LOGPROB
 # or apply the canonical diff in one step:
-git apply /path/to/figtree-insight/server/patch/insight-v2.diff
+git apply /path/to/figtree-insight/rudder_server/patch/insight-v2.diff
 ```
 
 > The v1 design (embedding-prefix rows at the input layer) is **superseded**
@@ -58,7 +58,7 @@ llama.cpp machinery. `insight-v1.patch` is retained only as history.
 bash server/scripts/apply_patch.sh \
   --furnace <furnace-checkout> \
   --build <build-dir> \
-  --patch server/patch/insight-v2.diff
+  --patch rudder_server/patch/insight-v2.diff
 cd <build-dir>
 # configure with the same HIP flags as your base gfx906 build, plus the FA quants fix:
 #   GGML_CUDA_FA_QUANTS must include "q8_0-q5_0" (launcher uses -ctk q8_0 -ctv q5_0)

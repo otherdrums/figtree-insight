@@ -13,8 +13,8 @@ the portable facts needed to reproduce the overlay.
 - Base fork: `https://github.com/sixvolts/llamacpp-gfx906-furnace` (example;
   use your actual fork). Reference deployment pins commit `6546e4a`,
   branch `gfx906-perf`.
-- Overlay: this repo's `server/patch/insight-v2.diff` (control-vector insight
-  endpoints + logprob task). See `server/patch/README.md`.
+- Overlay: this repo's `rudder_server/patch/insight-v2.diff` (control-vector insight
+  endpoints + logprob task). See `rudder_server/patch/README.md`.
 - Built binary: `llama-server` built from the clean base-fork tree **plus** the
   overlay patch (never modify the base checkout in place).
 
@@ -59,7 +59,7 @@ path conflicts with MTP spec decode), on a separate dev port:
 ## Overlay policy
 
 - Do **not** commit changes to the base fork.
-- Maintain the patch in this repo under `server/patch/` (canonical:
+- Maintain the patch in this repo under `rudder_server/patch/` (canonical:
   `insight-v2.diff`).
 - Build a separate binary from a clean base-fork checkout + our patch.
 - Dev port: separate from production. Production-port cutover only in planned

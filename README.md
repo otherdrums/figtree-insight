@@ -45,13 +45,13 @@ lives in the external boundary and the insight store.
 
 Final numbers and the full per-technique trail: `RESULTS.md`, `results/INDEX.md`,
 `results/experiments.jsonl`. Current-state resume: `HANDOFF.md`; patch-level
-detail: `server/patch/STATUS.md`.
+detail: `rudder_server/patch/STATUS.md`.
 
 ## What this repo contains
 
 - `server/` — overlay patch + reproducible apply scripts for
   `llama-server-insights` (control-vector injection + logprob task). Canonical
-  combined patch: `server/patch/insight-v2.diff`. Keeps the base fork untouched.
+  combined patch: `rudder_server/patch/insight-v2.diff`. Keeps the base fork untouched.
 - `insight/` — server client (`client.py`), SPSA learner (`learn.py`), predictor
   (`jepa.py`), reward collector (`collect.py`) and surrogate (`surrogate.py`),
   encoder pretrain (`pretrain.py`), SQLite + tensor insight store (`store.py`, `schema.sql`).
@@ -151,7 +151,7 @@ See `RESULTS.md` for the full tables. In one line:
 - The inference endpoint may be in use by others. Benchmark politely, prefer
   dedicated windows, and restore the baseline (clear the boundary) afterwards.
 - Dev builds run on a separate port; the patched server runs with `--no-mtp`
-  and the launcher's `-ctk q8_0 -ctv q5_0` (see `server/patch/STATUS.md`).
+  and the launcher's `-ctk q8_0 -ctv q5_0` (see `rudder_server/patch/STATUS.md`).
 - Never modify model weights. All learning artifacts go to the insight store
   and checkpoints on the control host.
 

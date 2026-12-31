@@ -77,11 +77,11 @@ see `insight_v1_reference.md`.
 
 ## Files
 
-- `server/patch/insight-v2.diff` — canonical combined diff (endpoints + logprob task).
-- `server/patch/patch_cvec.py` — applies the control-vector overlay.
-- `server/patch/patch_logprob_task.py` — applies the logprob task on top.
-- `server/patch/server-insight.h` — insight registry header (drop into tools/server/).
-- `server/patch/insight-v1.patch`, `insight_v1_reference.md` — superseded v1 (embd-prefix).
+- `rudder_server/patch/insight-v2.diff` — canonical combined diff (endpoints + logprob task).
+- `rudder_server/patch/patch_cvec.py` — applies the control-vector overlay.
+- `rudder_server/patch/patch_logprob_task.py` — applies the logprob task on top.
+- `rudder_server/patch/server-insight.h` — insight registry header (drop into tools/server/).
+- `rudder_server/patch/insight-v1.patch`, `insight_v1_reference.md` — superseded v1 (embd-prefix).
 
 ## Next (learning loop)
 

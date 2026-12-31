@@ -10,7 +10,7 @@ and the completed treatment-vs-stock comparison.
 - Control host: Python 3.10+, `gcc`, this repo (`pip install -e .[dev]` for the
   bench; `.[train]` additionally for the predictors).
 - Inference server: frozen Qwen4-35B-A3B GGUF served by the patched
-  llama-server (see `server/patch/README.md` for the build), reachable over HTTP.
+  llama-server (see `rudder_server/patch/README.md` for the build), reachable over HTTP.
 - For phase 1, a **stock** endpoint is enough. Phase 2 needs the patched binary.
   Run the patched server on a dev port with `--no-mtp` (plus the launcher's
   `-ctk q8_0 -ctv q5_0`).
