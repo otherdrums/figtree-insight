@@ -95,14 +95,19 @@ the design; implement only when a policy-gated task set appears.
 
 ## Sprint order (agreed 2026-12-30)
 
-1. Verify `--layer-owns` live (in flight): sweep hard11 1/5→5/5, hard09
-   ≥4/5, zero holdout damage; fallback rank 0 if the rank-32 projection leaks.
+1. ~~Verify `--layer-owns` live~~ **CLOSED** (Sprint 1 verdict recorded): mechanism
+   verified (hybrid chain = best-ever joint hard11 3/5), head-to-head bar not met;
+   M2 balanced remains suite-first (+12.0 pt, zero collateral).
 2. Context-dependent task suite + context-distillation experiment (zero
-   server changes; behavioral arms).
+   server changes; behavioral arms) — **suite + teacher archive shipped,
+   arms/re-baseline in flight**.
 3. Adapter feasibility probe — hour-one MoE/quant test, license source,
    speed/VRAM, scale-0 gate. Kill cheaply if it fails.
-4. HF/transformers backend (enabler: LoRA training demo, distillation on
-   small models, reward surrogate).
+4. ~~HF/transformers backend~~ **SHIPPED** (2026-12-31): `rudder/backends/hf.py`
+   (HFLocalBackend, implementation #2 of the contract; 9/9 offline tests) —
+   pulled ahead of the adapter probe because the probe needs the furnace tree
+   while the server serves tenants. Enabler: LoRA training demo, distillation
+   on small models, reward surrogate.
 5. Conditional/JEPA predictor (existing plan, unchanged).
 6. Reward surrogate on the Quadro (existing plan).
 7. Projector op — only with a real refusal task set.

@@ -142,6 +142,32 @@ def test_completion_runs_under_steering():
         b.clear()
 
 
+def test_distill_reward_drop_in():
+    """The distill learner must run against the HF backend unmodified
+    (drop-in for InsightServerClient): zero residual -> student == teacher."""
+    from types import SimpleNamespace
+
+    from rudder.learners.distill import make_distill_reward
+    from rudder.learners.spsa import chat_prompt_for, gold_continuation
+
+    b = _get_backend()
+    caps = b.capabilities()
+    task = SimpleNamespace(id="t1", prompt="Print the sum of 2 and 3.", gold_solution="5")
+    prompt = chat_prompt_for(task)
+    cont = gold_continuation(task)
+    tgt = b.logprob(pairs=[{"prompt": prompt, "continuation": cont}])["logprobs"][0]["per_token"]
+    assert len(tgt) >= 1
+    fn = make_distill_reward({"t1": tgt}, "mean")
+    r = fn(
+        task,
+        b,
+        "model",
+        np.zeros(caps["n_embd"], dtype=np.float32),
+        [caps["crystal_layer_default"]],
+    )
+    assert abs(r) < 1e-4, f"zero residual must reproduce the teacher exactly, got {r}"
+
+
 def _main() -> int:
     failures = []
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
