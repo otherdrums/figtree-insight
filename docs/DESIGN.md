@@ -99,8 +99,11 @@ the design; implement only when a policy-gated task set appears.
    verified (hybrid chain = best-ever joint hard11 3/5), head-to-head bar not met;
    M2 balanced remains suite-first (+12.0 pt, zero collateral).
 2. Context-dependent task suite + context-distillation experiment (zero
-   server changes; behavioral arms) — **suite + teacher archive shipped,
-   arms/re-baseline in flight**.
+   server changes; behavioral arms) — **CLOSED 2026-12-31 (honest negative)**:
+   suite + teacher + arms done (bare 0/30 vs context 29/30 — context carries
+   all); distill gap-reward trained 2 vectors but the 4-arm acceptance was
+   2/2 negative (vector-only 0/5). Logprob-gap shaping does not behaviorally
+   recover output conventions; context-in-system is the only working channel.
 3. Adapter feasibility probe — hour-one MoE/quant test, license source,
    speed/VRAM, scale-0 gate. Kill cheaply if it fails.
 4. ~~HF/transformers backend~~ **SHIPPED** (2026-12-31): `rudder/backends/hf.py`
