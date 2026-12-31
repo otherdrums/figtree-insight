@@ -183,6 +183,16 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    (selection flaw fixed in `c5f2a15`). Success = sweep protocol hard11
    1/5→5/5 with hard09 ≥4/5, zero holdout damage. If the swap also fails,
    test evaluation coupling with staged/alternating slice training.
+   **Swap-run verdict (v3 server, 200 iters complete):** per-task bests
+   hard09 −2.84 / hard11 −3.0855 (best-ever joint hard11, still short of
+   solo −2.7); late iters oversteer. HYBRID chain (hard11.slice24 +
+   hard09.slice36, norm 1.02) swept globally: suite 66.7→73.3 (+6.7),
+   hard09 0/5→4/5 (bar MET), hard11 1/5→3/5 (bar 5/5 FAIL; best-ever
+   chain result, M2 was 2/5), holdout hard02 −1 (first collateral since
+   M2). Layer-owns decomposes + recombines with partial strength.
+   **IN FLIGHT:** staged refinement (`--freeze hard09`) — hard11's slice
+   re-trains on the hybrid init while hard09's slice holds; hard09 reward
+   logged = evaluation-coupling measurement.
    **First-pass verdict (focus, 12 seeds, base 900000):** owned artifact
    (hard09→24, hard11→36) gave hard09 0/12→1/12 and hard11 **7/12→5/12
    (harm)**; noise floor [0,0,0,0,0] (re-verified zero, measured under
