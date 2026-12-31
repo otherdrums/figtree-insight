@@ -77,16 +77,16 @@ Correctness gates to verify before trusting any treatment run:
    `c.apply(vector=np.zeros(2048), layer=24)` then diff a completion.)
 2. **Non-zero steers:** apply a random vector — logprobs and greedy output change.
 
-### 2.2 Train a boundary (dense SPSA — the loop in progress)
+### 2.2 Train a boundary (dense SPSA — the measured loop)
 
 ```bash
-python3 -m insight.learn \
+.venv/bin/python -m rudder.learners.spsa \
   --tasks data/tasks/hard15.jsonl \
   --train-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn \
   --endpoint http://<inference-server>:<dev-port> \
   --model <MODEL_GGUF_ID_OR_PATH> \
-  --reward dense \
-  --iterations 30 --lr 0.5 --delta 1.0 \
+  --reward dense --reward-shape worst --rank 32 \
+  --iterations 60 --lr 0.5 --delta 1.0 \
   --log results/runs/spsa-dense.jsonl \
   --out results/boundary.dense.npy
 ```
@@ -95,6 +95,10 @@ python3 -m insight.learn \
   (apply perturbed vector → `/insights/logprob` → score).
 - `--reward sparse` (one-turn pass fraction) exists but is **degenerate** —
   zero gradient on all-fail tasks. Use dense.
+- The measured `+12.0pt` recipe = rank-32 subspace SPSA with
+  `--reward-shape worst` (mean of the worst 10% of continuation tokens), ONE
+  boundary per failing task (`--train-ids <one id>` per run — a joint mean
+  reward cancels across heterogeneous tasks).
 - Each iteration applies `θ ± δ·d` and clears afterwards (the boundary is
   global server state). `--log` keeps the per-iteration record for the
   experiment notebook.
@@ -103,14 +107,14 @@ Optional trainers (control host GPU):
 
 ```bash
 # 1) harvest (task, boundary) -> reward samples for the local reward surrogate
-python3 -m insight.collect \
+.venv/bin/python -m rudder.learners.collect \
   --tasks data/tasks/hard15.jsonl \
   --task-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn \
   --endpoint http://<inference-server>:<dev-port> \
   --out results/runs/surrogate-samples.jsonl
 
 # 2) BYOL-style encoder pretrain (local, warm start; demo-scale data collapses)
-python3 -m insight.pretrain --tasks data/tasks/hard15.jsonl --device cuda --out results/jepa_pretrained.pt
+.venv/bin/python -m rudder.learners.pretrain --tasks data/tasks/hard15.jsonl --device cuda --out results/jepa_pretrained.pt
 ```
 
 ### 2.3 Treatment sweep (the headline experiment, completed on the reference config)
@@ -148,7 +152,7 @@ different capability and must not be presented as insight gains.
 ### 2.4 Predictor (optional, in progress)
 
 ```bash
-python3 -m insight.jepa \
+.venv/bin/python -m rudder.learners.jepa \
   --tasks data/tasks/hard15.jsonl \
   --train-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn \
   --endpoint http://<inference-server>:<dev-port> \

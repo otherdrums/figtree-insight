@@ -64,7 +64,7 @@ The de-facto training set is the **stable failure set**: `hard05_parse_int`,
 `hard09_dedupe_sorted`, `hard11_lru2`, `hard14_eval_rpn`. Everything else,
 including the near-boundary seed-flippers (`hard02`, `hard12`, `hard15`), is
 held out. The split is expressed at the command line (`--train-ids` in
-`insight/learn.py` / `insight/jepa.py`), so it is easy to keep honest: heldout
+`rudder/learners/spsa.py` / `rudder/learners/jepa.py`), so it is easy to keep honest: heldout
 tasks are never seen during boundary training. (The `split` field in the JSONL
 currently marks all hard15 tasks `heldout`; the file was authored before the
 stable failures were identified.)
@@ -76,6 +76,14 @@ stable failures were identified.)
 | `data/tasks/kr10.jsonl` | 10 small K&R-style exercises (echo, wc, reverse, atoi, …) | Early smoke tests; 100% stock pass — too easy to show lift |
 | `data/tasks/hard10.jsonl` | First 10 tasks of hard15 | Superseded measurement era (same tasks, older binary); keep for history |
 | `data/tasks/repair5.jsonl` | 5 buggy-submission repair tasks | Future repair/distillation experiments |
+| `data/tasks/composite.jsonl` | Chained-skill composites unseen in any training run: `comp01_parse_dedupe`, `comp02_rpn_hex`, `comp03_lru_hex` | Composition/transfer ablations (`scripts/run_graph.py`, `--layers` joint chains) |
+
+The composition suite is resolved through `data/graphs/composite-spec.json`
+(`skills` + `composites`): unseen composites map to stored per-task boundaries
+via the skill-tag fallback in `rudder/core/graph.py`. On this data the transfer
+verdict is blunt: `comp02` is 0/12 stock, and only single-layer from-scratch
+own-failure contrast crosses (3/12); static vectors and cross-task failure
+records transfer ~nothing.
 
 ## Text hints (legacy channel)
 

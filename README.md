@@ -1,6 +1,9 @@
-# figtree-insight
+# rudder
 
-A self-learning **residual-insight** demo for C programming tasks.
+**rudder** (formerly figtree-insight) is a self-learning **residual-steering**
+system for C programming tasks, shipped as two parts: the **rudder** Python
+library (steering backend contract, insight store/graph/pool, learner plugins)
+and **rudder-server** (the llama.cpp overlay package, protocol v2).
 
 **Core idea:** a **frozen** Qwen4-35B-A3B (Q3_XXS quantized) runs on a Radeon VII
 inference server (ROCm/HIP llama.cpp furnace fork). A small external
@@ -35,12 +38,12 @@ lives in the external boundary and the insight store.
 | Stock baseline (authoritative) | ✅ measured — 5-seed single-turn sweep on hard15: **mean 66.7%** (see `RESULTS.md`) |
 | Dense-reward SPSA training (`rudder/learners/spsa.py --reward dense`) | ✅ works — rank-32 worst-token SPSA produced the boundaries used in the treatment result |
 | **Treatment-vs-stock 5-seed single-turn comparison** | ✅ **DONE — +12.0pt** (66.7% → 78.7%, every seed improved; hard09 0/12 → 12/12 focused) |
-| Joint multi-layer chains (`--layers 24,36`, server `vectors` apply) | ✅ **DONE — chaining with cancellation fixed**: one jointly-trained chain nails hard09 12/12 while members never drop below stock; naive summed vectors annihilated hard11 to 1/5. Weak member leg dilutes in joint objective (fixed knob: `--task-weights`; M2 running) |
-| Composition/transfer ablation (comp02, matched seeds) | ✅ **DONE — the transfer facts**: cross-task vectors and failure records do NOT transfer (all 0/12); own-failure contrast = the whole effect (3/12) |
+| Joint multi-layer chains (`--layers 24,36`, server `apply-multi`) | ✅ **DONE — the balanced joint chain matched +12.0pt GLOBALLY with zero collateral** (first composed artifact to equal per-task): one chain, ONE SPSA objective over hard09+hard11 with `--task-weights hard11:3`. Naive summed vectors annihilated hard11 to 1/5. Open knob: the weak member (hard11) still trades its own leg — next up is per-layer ownership |
+| Composition/transfer ablation (comp02, matched seeds) | ✅ **DONE — the transfer facts**: static vectors transfer ~nothing; cross-task failure records transfer ~nothing (retrieved scored ABOVE gold); the only crossing is **single-layer from-scratch own-failure contrast** (comp02 3/12) |
 | P2P insight pool (`rudder/core/pool.py`, mailbox bundles, failure records + provenance) | ✅ built & verified — currency list locked to data: same-task vectors, per-site fresh failures, methods/outcomes |
 | JEPA predictor (`rudder/learners/jepa.py`, n-gram hash → small MLP → boundary) | 🧱 built — GPU training works (Quadro); REINFORCE still on the sparse reward, dense upgrade is the obvious next sprint |
 | Reward surrogate + collector (`rudder/learners/collect.py`, `rudder/learners/surrogate.py`) | 🧱 built — local gradient estimates so the inference box isn't hammered; not yet trained |
-| BYOL encoder pretrain (`insight/pretrain.py`) | ✅ runs on the Quadro GPU — but with 15 tasks the representation collapses (loss → ~1e-6); needs more data, demo only |
+| BYOL encoder pretrain (`rudder/learners/pretrain.py`) | ✅ runs on the Quadro GPU — but with 15 tasks the representation collapses (loss → ~1e-6); needs more data, demo only |
 | Treatment sweep runner (`scripts/run_treatment.py`) | ✅ used — per-task boundary retrieval, diffs vs stock, per-seed dirs |
 
 Final numbers and the full per-technique trail: `RESULTS.md`, `results/INDEX.md`,
@@ -49,15 +52,24 @@ detail: `rudder_server/patch/STATUS.md`.
 
 ## What this repo contains
 
-- `server/` — overlay patch + reproducible apply scripts for
-  `llama-server-insights` (control-vector injection + logprob task). Canonical
-  combined patch: `rudder_server/patch/insight-v2.diff`. Keeps the base fork untouched.
-- `insight/` — server client (`client.py`), SPSA learner (`learn.py`), predictor
-  (`jepa.py`), reward collector (`collect.py`) and surrogate (`surrogate.py`),
-  encoder pretrain (`pretrain.py`), SQLite + tensor insight store (`store.py`, `schema.sql`).
+- `rudder_server/` — the **llama.cpp overlay package** (protocol v2, `patch_version: 2`):
+  control-vector injection + logprob task + `apply-multi` chains. `patch/`
+  holds the recipes and canonical combined patch (`insight-v2.diff`), plus
+  `PROTOCOL.md`, `STATUS.md`, and the launcher `scripts/`. Keeps the base fork untouched.
+- `rudder/` — the library (v0.2.0, MIT):
+  - `rudder/backends/` — `SteeringBackend` contract (steer + score, identity
+    gate) + `llama_cpp_http.py` reference client (patch_version handshake);
+  - `rudder/core/` — `insight.py` (insight artifact + config fingerprint),
+    `store.py` (SQLite + tensors), `graph.py` (composition), `pool.py`
+    (P2P mailboxes);
+  - `rudder/learners/` — plugin methodologies: `spsa.py` (dense/contrast,
+    ranks, `--task-weights`, multi-layer), `jepa.py`, `collect.py` +
+    `surrogate.py`, `pretrain.py`, `trainer.py` (stale — do not wire).
 - `bench/` — C-task runner (compile + hidden tests), multi-seed sweep, validate,
   JSON/MD/CSV reports.
-- `scripts/` — treatment sweep (`run_treatment.py`), experiment recorder (`record_exp.py`), env report.
+- `scripts/` — treatment sweep (`run_treatment.py`, supports `--layers`),
+  graph arms (`run_graph.py`), focus tests (`focus_test.py`), pool CLI
+  (`pool_cli.py`), experiment recorder (`record_exp.py`), env report.
 - `pi-extension/` — Pi (pi.dev) extension scaffold for insight
   attach/trajectory logging (not yet wired to the live API).
 - `data/` — task suites (`kr10`, `hard10`, `hard15`, `repair5`) and distilled text hints.
@@ -109,6 +121,22 @@ python3 -m bench.cli sweep \
 Outputs per run: `events.jsonl`, `per_task.csv`, `summary.json`, `summary.md`;
 a sweep additionally writes `per_task_matrix.csv`, `aggregate.json`, `aggregate.md`.
 
+Train a residual boundary (the learner CLI — dense SPSA against the live server):
+
+```bash
+.venv/bin/python -m rudder.learners.spsa \
+  --tasks data/tasks/hard15.jsonl \
+  --train-ids hard05_parse_int,hard09_dedupe_sorted,hard11_lru2,hard14_eval_rpn \
+  --endpoint http://<inference-server>:<port> \
+  --model <MODEL_GGUF_ID_OR_PATH> \
+  --reward dense --reward-shape worst --rank 32 --iterations 60 \
+  --log results/runs/spsa.log.jsonl --out results/boundary.npy
+```
+
+(The measured `+12.0pt` boundaries used exactly this shape: rank-32,
+worst-10%-token reward, one boundary per failing task. See `DEMO.md` for the
+full end-to-end walkthrough.)
+
 > Important: Qwen4 is a reasoning model. The harness always sends
 > `reasoning_effort="none"`, temperature 0.2, and a fixed seed — without this the
 > model burns its token budget on `reasoning_content` and returns empty content.
@@ -128,22 +156,31 @@ See `RESULTS.md` for the full tables. In one line:
   **superseded** (moving 4 MoE layers to the GPU — a +60% speed change — shifted
   borderline-task numerics). Older "seed=42 73.3%/100%" and "60% baseline"
   numbers are also superseded for the reasons listed in `RESULTS.md`.
+- **Composition-era verdicts** (same server, matched seeds): a balanced joint
+  multi-layer chain (`--layers 24,36`, `--task-weights hard11:3`) **matched the
+  per-task record +12.0pt globally with ZERO holdout moves** — the first
+  composed artifact to equal per-task. Transfer ablations on unseen composites
+  (comp02, 0/12 stock): static vectors and cross-task failure records transfer
+  ~nothing; only **single-layer from-scratch own-failure contrast** crosses
+  (3/12). Pool currency is therefore same-task vectors + fresh local failure
+  harvest + methods/outcomes.
 
 ## What's next
 
-1. Fix the remaining failures: `hard05` and `hard14` boundaries improve
-   worst-token logprob but don't cross the pass/fail cliff — try longer training,
-   per-layer choice, or contrastive (fail-vs-gold) rewards.
-2. Move the **JEPA predictor** to the dense reward (it currently optimizes a
+1. Give each member of a joint chain **per-layer ownership** (`--layer-owns`):
+   the hard11 dilution fix — hard09 dominates the shared gradient, so hard11's
+   own leg trades away. Re-verify on the hard09+hard11 sweep protocol.
+2. Fix the remaining single-task failures: `hard05` and `hard14` — re-try with
+   the contrastive recipe that worked on comp02 (own-baseline failure events,
+   worst-shape reward, possibly single-layer).
+3. Move the **JEPA predictor** to the dense reward (it currently optimizes a
    sparse pass/fail reward, which is degenerate); the BYOL pretrain gives a
    warm start once there's enough task data.
-3. Train the **reward surrogate** from `rudder/learners/collect.py` samples so SPSA
+4. Train the **reward surrogate** from `rudder/learners/collect.py` samples so SPSA
    gradients can be estimated locally on the control host.
-4. Run the **treatment-vs-stock 5-seed single-turn comparison**
-   (`scripts/run_treatment.py`: same binary, same seeds, boundary applied via
-   `/insights/apply`) — the experiment that actually decides whether residual
-   insights help.
-5. Then: multi-turn shortcut distillation, and a larger task suite
+5. A **second backend** (HF/transformers, local) to prove the `SteeringBackend`
+   contract beyond llama.cpp.
+6. Then: multi-turn shortcut distillation, and a larger task suite
    (see `DATA.md` expansion sources).
 
 ## Safety / ops

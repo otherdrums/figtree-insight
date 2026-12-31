@@ -6,7 +6,7 @@
               control host (Quadro T1000, 4GB)               inference server (Radeon VII / gfx906, ROCm/HIP)
 ┌──────────────────────────────────────────────┐    HTTP    ┌───────────────────────────────────────────────┐
 │ bench harness (bench/cli.py, sweep.py)       │───────────▶│ llama-server (sixvolts furnace fork 6546e4a)  │
-│  • C tasks -> /v1/chat/completions           │            │  + figtree-insight overlay (insight-v2.diff)  │
+│  • C tasks -> /v1/chat/completions           │            │  + rudder-server overlay (insight-v2.diff)  │
 │  • gcc -Wall -Wextra -Werror -O2, hidden     │◀───────────│  • frozen Qwen4-35B-A3B Q3_XXS GGUF            │
 │    stdin/stdout tests, failure modes         │            │  • /insights/capabilities                     │
 │  • events.jsonl + JSON/MD/CSV summaries      │            │  • /insights/register | apply | clear         │
@@ -33,9 +33,11 @@
 ### 1) Frozen inference server
 
 - Base: `sixvolts/llamacpp-gfx906-furnace` @ `6546e4a` (`gfx906-perf` branch), built for Radeon VII.
-- Overlay: this repo's patch (`rudder_server/patch/insight-v2.diff` = control-vector
-  endpoints + logprob task) applied to a **separate build tree**; the base fork
-  checkout is never modified. Binary name: `llama-server` built from the patched tree.
+- Overlay: the **rudder-server** package in this repo (`rudder_server/`), whose
+  canonical combined patch (`rudder_server/patch/insight-v2.diff` = control-vector
+  endpoints + logprob task, protocol v2, `patch_version: 2`) is applied to a
+  **separate build tree**; the base fork checkout is never modified. Binary name:
+  `llama-server` built from the patched tree.
 - **No model weight mutation.** The frozen GGUF is read-only; all learned state
   lives in the boundary vector + insight store on the control host.
 
@@ -44,12 +46,16 @@
 All endpoints are additive; the stock chat/completion API is unchanged.
 
 - `GET /insights/capabilities` →
-  `{ok, patch, supports: ["register","apply","clear","logprob"], n_layer, n_embd, crystal_layer_default, insights_registered}`.
+  `{ok, patch, patch_version: 2, supports: ["register","apply","apply-multi","clear","logprob"], n_layer, n_embd, crystal_layer_default, insights_registered}`.
+  The reference client (`rudder/backends/llama_cpp_http.py`) enforces the
+  `patch_version` handshake: a legacy v1 overlay that doesn't report the field
+  is refused up front.
   Measured on the target model: `n_layer=40`, `n_embd=2048`, `crystal_layer_default=24` (`round(0.6·40)`).
 - `POST /insights/register` `{insight_id, layer?, vector_b64}` → `{ok, insight_id, dim}`.
   Stores a named boundary vector (base64 float32, dim must be `n_embd`).
 - `POST /insights/apply` `{insight_id}` or `{vector_b64, layer}` → `{ok, layer, n_embd, n_layer}`.
   Activates the boundary server-wide via `llama_set_adapter_cvec(ctx, vec, n_embd, n_embd, layer, layer)`.
+  `apply-multi` takes a flat multi-layer buffer (+ layer list) for one joint chain.
 - `POST /insights/clear` `{}` → `{ok}`. Restores pure baseline (nullptr cvec).
 - `POST /insights/logprob` `{pairs: [{prompt, continuation}, ...]}` →
   `{logprobs: [{index, logprob, n_scored, per_token}, ...]}`. Teacher-forced: decodes
@@ -62,9 +68,10 @@ Verified behavior: zero boundary == baseline **bit-identical** (both apply-zero 
 `n_scored` equals the continuation token count exactly.
 
 **Operational note:** the control vector is *global* state on the server context —
-one active boundary at a time. Treatment runs apply the boundary, run plain
-chat requests, then clear. (The bench client may attach `insight_ids` to chat
-requests for bookkeeping; the actual steering comes from the applied boundary.)
+one active intervention at a time (a single vector, or one joint multi-layer
+chain). Treatment runs apply the boundary, run plain chat requests, then clear.
+(The bench client may attach `insight_ids` to chat requests for bookkeeping;
+the actual steering comes from the applied boundary.)
 
 ### 2) Injection mechanism (implemented)
 
@@ -80,7 +87,7 @@ requests for bookkeeping; the actual steering comes from the applied boundary.)
 
 ### 3) Insight store (control host)
 
-- SQLite (`insight/schema.sql`) + one `.npy` tensor per insight.
+- SQLite (schema in `rudder/schemas/schema.sql`) + one `.npy` tensor per insight.
 - Tables: `insights` (kind: `boundary|composite|shortcut|kv_prefix`; status:
   `active|candidate|rejected|retired`; utility/stats), `trajectories`, `turns`,
   `edges` (`shortcut_for|derived_from|supports_task|near_duplicate_of|promoted_from|
@@ -109,17 +116,24 @@ same single-vector apply endpoint). The graph:
   - `gs` — Gram-Schmidt chain: each later leaf has its in-span component with
     earlier leaves removed before summing (fights geometric cancellation);
   - `delta` — **chained refinement**: SPSA residual trained *on top of* the
-    applied sum (`learn.py --base`), i.e. the composite node is learned
-    conditioned on its constituents, the way figtree shortcuts refine a
-    parent context.
-  - `joint` (M1, **verified 2026-12-30**) — the composition that survives:
-    ONE boundary spanning several layers (`learn.py --layers 24,36`), trained
+    applied sum (`rudder/learners/spsa.py --base`), i.e. the composite node is learned
+    conditioned on its constituents, like a shortcut insight refining its
+    parent task's context.
+  - `joint` (**verified 2026-12-30**) — the composition that survives:
+    ONE boundary spanning several layers (`rudder/learners/spsa.py --layers 24,36`), trained
     by a single SPSA objective over ALL member tasks at once. Trained as a
     unit, layers cannot fight: hard09 3/12→**12/12** paired while hard11 held
     its individual level (6/12→7/12) — vs the summed-independent-vectors
-    artifact which annihilated hard11 to 1/5. Server-side: one `vectors`-list
-    apply (`llama_adapter_cvec` over the layer span); zero-chain == cleared
-    bit-identically (gate applied at every rebuild).
+    artifact which annihilated hard11 to 1/5. M2/M3 finish: balancing the joint
+    objective (`--task-weights hard11:3`) made that **same chain applied
+    GLOBALLY match the per-task record +12.0pt (78.7%) with ZERO holdout
+    damage** — the first composed artifact to equal per-task. What it did not
+    fix: the joint objective allocates capacity unevenly, so hard11's own leg
+    still trades away (sweep seeds 1/5 vs its per-task boundary 5/5). The
+    remaining knob is per-layer *ownership* (each member task's gradient only
+    updates the layer slices it owns). Server-side: one `vectors`-list
+    `apply-multi` (`llama_adapter_cvec` over the layer span); zero-chain ==
+    cleared bit-identically (gate applied at every rebuild).
 - The **no-cancellation question** is measured empirically per task:
   `pass(chain)` vs `max(pass(constituents alone))` — see
   `scripts/run_graph.py`, which runs each arm as a 5-seed sweep under
@@ -133,12 +147,16 @@ For agent swarms: harvesting sites exchange negative knowledge through
 **mailboxes** of bundles (export/import/sync; `scripts/pool_cli.py`). Design
 follows directly from the graph-v2 measurement:
 
-- **Currency = failure records first.** Records of what failed (with
-  failure_mode, seed, provenance) compose across tasks — contrastive deltas
-  trained against a retrieved record were the only mechanism that crossed a
-  composite cliff. Vectors alone transfer ~zero (chained-vs-scratch H2H:
-  0/12 vs 2/12 on matched seeds). Bundles therefore ship
-  `failures.jsonl` + `insights.jsonl` (vectors attached) + `edges.jsonl`.
+- **Currency is locked to the data (matched-seed transfer facts).** Static
+  *vectors* transfer ~nothing (0/12), and *cross-task* failure records
+  transfer ~nothing either — a record retrieved as a contrast target scored
+  ABOVE gold (−0.84 gap). The only mechanism that crossed an unseen composite
+  cliff was **single-layer, from-scratch, own-failure contrast** (comp02,
+  3/12 across draws). So the pool's currency is: **same-task vectors**
+  (task_id match — the +12.0pt case), **per-site fresh failure harvest**, and
+  **methods/outcomes**; cross-site records don't transfer as contrast targets
+  and aren't shipped as such. Bundles ship `failures.jsonl` +
+  `insights.jsonl` (vectors attached) + `edges.jsonl`.
 - **Provenance and trust**: every record carries `site_id`, `source`, `seed`;
   import is content-addressed (failure ids = crc32 of task|response) and
   idempotent; insights update only by newer `updated_at`; edges dedupe by
@@ -152,8 +170,15 @@ follows directly from the graph-v2 measurement:
   correctness rule: each site applies boundaries only in apply→run→clear
   transactions against its own server (the global-cvec race is documented in
   `rudder_server/patch/STATUS.md`); pooled vectors are consumed as
-  initialization/contrast input, never as blind global injection. Records
-  remain the safe shared currency.
+  initialization/contrast input, never as blind global injection. The
+  transfer data adds a second rule: cross-site *records* don't transfer as
+  contrast targets either — the safe shared currency is per-site, freshly
+  harvested failures.
+- **Composition beats summation.** The cancellation the global-sum run exposed
+  is fixed by training a *joint* multi-layer chain as ONE objective rather
+  than summing independent vectors: the balanced chain (`--task-weights
+  hard11:3`) matched the per-task record (+12.0pt) applied globally, with zero
+  collateral. Summing stays a policy, not a default.
 
 ### 4) Learners (control host; all on the Quadro GPU where torch is involved)
 
@@ -181,13 +206,18 @@ follows directly from the graph-v2 measurement:
   scaled by a learned scalar. Trains via REINFORCE-style updates against the
   frozen model over HTTP, on the Quadro GPU (torch 2.16.0+cu132).
   *Still on the sparse pass/fail reward (degenerate); moving to dense is next.*
-- **Encoder pretrain** (`insight/pretrain.py`): BYOL-style warm start — a
+- **Encoder pretrain** (`rudder/learners/pretrain.py`): BYOL-style warm start — a
   context encoder learns to predict the latent of an EMA target encoder on
   `(prompt, gold_solution)` pairs, entirely local (no server). Runs on the
   Quadro GPU; with only 15 tasks the representation collapses (loss → ~1e-6),
   so treat it as a mechanical demo until the corpus grows.
 
-Boundary **training is in progress**; no verified lift is claimed yet.
+Boundary training is the **headline measurement**: per-task rank-32 worst-token
+SPSA boundaries take the 5-seed single-turn sweep from 66.7% to **78.7%
+(+12.0pt, every seed improved)** under identical conditions — the recorded
+treatment-vs-stock delta (see `results/INDEX.md`). The balanced joint chain
+matches it globally with zero collateral; single-task hard05/hard14 still
+don't cross the pass/fail cliff.
 
 ### 5) Pi extension (scaffold)
 
@@ -224,7 +254,9 @@ Boundary **training is in progress**; no verified lift is claimed yet.
    5-seed suite, and diffs stock vs treatment; `/insights/clear` restores
    baseline afterwards.
 6. **Chain** — for an unseen task, `rudder/core/graph.py` resolves a path of stored
-   boundaries and composes it (sum/norm/gs) or trains a delta on top (`--base`);
+   boundaries and composes it (sum/norm/gs), trains a delta on top
+   (`rudder/learners/spsa.py --base`), or trains one joint multi-layer chain
+   (`rudder/learners/spsa.py --layers`/`--task-weights`);
    `scripts/run_graph.py` runs the arms and compares against the same-seed stock
    baseline; outcomes propagate utility along `compose_of` edges.
 7. **Distill** (future) — multi-turn successes become shortcut-insight training
@@ -235,10 +267,14 @@ Boundary **training is in progress**; no verified lift is claimed yet.
 
 ## Correctness conditions (injection)
 
-- Inject only at the crystal layer; lower layers see the unmodified residual stream.
+- Inject only at the crystal layer (default 24), or at the explicit layer list
+  of a jointly-trained chain (`--layers`); all other layers see the unmodified
+  residual stream.
 - Vector dim must equal `n_embd` (2048); layer `1..n_layer−1`; flat buffer places
   the vector at the target layer only (a bare `n_embd` buffer silently lands on layer 1).
-- Zero vector → baseline behavior, bit-identical under greedy (verified).
+- Zero vector → baseline behavior, bit-identical under greedy (verified); the
+  identity gate (`SteeringBackend.identity_gate`) + the `patch_version`
+  handshake are enforced by the reference client on every connect.
 - No writes to model weights; no persistent KV mutation across unrelated requests.
 - Patched server runs with `--no-mtp` (control-vector + MTP spec decode conflict).
 

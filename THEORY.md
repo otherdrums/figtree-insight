@@ -20,9 +20,10 @@ h_L ← h_L + v          (v ∈ R^n_embd, injected at the "crystal" layer L)
 ```
 
 This is exactly what llama.cpp's **control-vector** machinery
-(`llama_adapter_cvec`) implements; our overlay exposes it per-layer over HTTP.
-The learned artifact is one vector of `n_embd = 2048` floats per insight —
-about 8 KB — compared to hundreds of tokens of textual guidance.
+(`llama_adapter_cvec`) implements; the **rudder-server** overlay exposes it
+per-layer over HTTP (protocol v2). The learned artifact is one vector of
+`n_embd = 2048` floats per insight — about 8 KB — compared to hundreds of
+tokens of textual guidance.
 
 What injection is and isn't:
 
@@ -46,9 +47,11 @@ change the trajectory. The rule of thumb is ~60% depth; for Qwen4-35B-A3B
 
 This is an empirical heuristic, not a theorem. We verify it the only way that
 counts: does injecting at the chosen layer change the model's likelihood of the
-correct continuation, measured causally? (To date we have verified that a
-non-zero vector at layer 24 *steers* logits; learning a vector that steers them
-*well* is the in-progress step.)
+correct continuation, measured causally? Both halves now have answers on this
+config: a non-zero vector at layer 24 *steers* logits (verified early), and
+strictly local vectors **learned at layer 24 steer *well*** — hard09 flipped
+0/12→12/12 paired, and the per-task set took the 5-seed sweep from 66.7% to
+78.7% (+12.0pt) with every seed improving.
 
 ## Why teacher-forced logprob is the right dense reward
 
@@ -130,13 +133,22 @@ frozen model, auditable, and it gives retrieval a principled ranking signal.
 ## Limits / open questions
 
 - **Single vector capacity:** 2048 scalars at one layer may be too little for
-  complex corrections. Multi-layer or multi-vector injection is possible with
-  the same machinery but harder to train and compose.
+  complex corrections. Multi-layer chains work with the same machinery — the
+  measured law so far: joint chains trained as ONE objective don't cancel
+  (the balanced 24+36 chain matched per-task +12.0pt globally, zero
+  collateral), naive summed vectors do (hard11 5/5→1/5) — but the joint
+  objective allocates capacity unevenly and the weak member trades its own
+  leg. Per-layer *ownership* in the joint objective is the open knob.
 - **Causal gain is task/model dependent:** promotion must be gated by heldout
   logprob/benchmark deltas, not training-set rewards.
-- **Composition:** multiple insights may interfere; start with top-1.
-- **Generalization:** shortcut insights can overfit a task family; dedupe,
-  utility decay, and heldout gates are the mitigations.
+- **Composition:** multiple insights interfere; joint training fixes
+  cancellation while naive summation crosstalks — composition is measured per
+  task, never assumed.
+- **Generalization:** the transfer record is blunt: on unseen composites only
+  single-layer, from-scratch, own-failure contrast crossed (comp02 3/12);
+  static vectors and cross-task failure records transfer ~nothing. Same-task
+  vectors + fresh local failure harvest + methods/outcomes are the pool
+  currency.
 - **Global apply:** one active boundary per server context means batch
   treatment comparisons run serially (apply → sweep → clear).
 - **Attribution/licensing:** mathdb is AGPL-3.0-or-later; we reference ideas
