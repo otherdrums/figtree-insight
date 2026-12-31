@@ -49,6 +49,12 @@ patch(
             "    llama_adapter_cvec_ptr  cvec;\n    llama_adapter_loras_ptr loras;\n\n"
             "    std::unordered_set<llama_seq_id> cvec_steered; // figtree: when non-empty, the cvec add is masked to these seq ids",
         ),
+        (
+            "    bool set_adapter_cvec(\n            const float * data,\n                 size_t   len,\n                int32_t   n_embd,\n                int32_t   il_start,\n                int32_t   il_end);\n",
+            "    bool set_adapter_cvec(\n            const float * data,\n                 size_t   len,\n                int32_t   n_embd,\n                int32_t   il_start,\n                int32_t   il_end);\n\n"
+            "    // figtree: mark/unmark a sequence id for cvec steering\n"
+            "    void set_adapter_cvec_steer_seq(\n            llama_seq_id seq_id,\n            bool         on);\n",
+        ),
     ],
 )
 
@@ -118,13 +124,22 @@ void llama_set_adapter_cvec_steer_seq(
         llama_context * ctx,
         llama_seq_id   seq_id,
         bool           on) {
-    if (on) {
-        ctx->cvec_steered.insert(seq_id);
-    } else {
-        ctx->cvec_steered.erase(seq_id);
-    }
+    ctx->set_adapter_cvec_steer_seq(seq_id, on);
 }
 """,
+        ),
+        (
+            "    sched_need_reserve = true;\n\n    return res;\n}\n",
+            "    sched_need_reserve = true;\n\n    return res;\n}\n\n"
+            "void llama_context::set_adapter_cvec_steer_seq(\n"
+            "        llama_seq_id seq_id,\n"
+            "        bool         on) {\n"
+            "    if (on) {\n"
+            "        cvec_steered.insert(seq_id);\n"
+            "    } else {\n"
+            "        cvec_steered.erase(seq_id);\n"
+            "    }\n"
+            "}\n",
         ),
         (
             "        /*.cvec        =*/ cvec.get(),\n",
@@ -140,6 +155,10 @@ patch(
         (
             "    const llama_adapter_cvec     * cvec;\n    const llama_adapter_loras    * loras;\n    const llama_memory_context_i * mctx;",
             "    const llama_adapter_cvec     * cvec;\n    // figtree: per-seq mask pointer (llama_context::cvec_steered)\n    const std::unordered_set<llama_seq_id> * cvec_steered = nullptr;\n    const llama_adapter_loras    * loras;\n    const llama_memory_context_i * mctx;",
+        ),
+        (
+            "    const llama_adapter_cvec     * cvec;\n    const llama_adapter_loras    * loras;\n    const llama_memory_context_i * mctx;\n    const llama_cross            * cross;\n    const llama_moe_cache        * moe_cache;\n\n    const llama_hadamard * hdmd;",
+            "    const llama_adapter_cvec     * cvec;\n    // figtree: per-seq mask pointer (llama_context::cvec_steered)\n    const std::unordered_set<llama_seq_id> * cvec_steered = nullptr;\n    const llama_adapter_loras    * loras;\n    const llama_memory_context_i * mctx;\n    const llama_cross            * cross;\n    const llama_moe_cache        * moe_cache;\n\n    const llama_hadamard * hdmd;",
         ),
     ],
 )
@@ -180,7 +199,7 @@ patch(
             }
         }
         if (steered) {
-            ggml_set_f32(mask, i, 1.0f);
+            ggml_set_f32_1d(mask, i, 1.0f);
         }
     }
 

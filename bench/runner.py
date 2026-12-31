@@ -99,6 +99,7 @@ def _chat_completion(
     seed: int = 42,
     insight_ids: list[str] | None = None,
     insight_mode: str = "off",
+    steer: bool = False,
 ) -> dict[str, Any]:
     url = endpoint.rstrip("/") + "/v1/chat/completions"
     payload = {
@@ -113,6 +114,8 @@ def _chat_completion(
     if insight_ids:
         payload["insight_ids"] = insight_ids
         payload["insight_mode"] = insight_mode
+    if steer:  # figtree v3: opt this request's sequences into the applied cvec
+        payload["steer"] = True
     r = requests.post(url, json=payload, timeout=timeout)
     r.raise_for_status()
     return r.json()
@@ -199,6 +202,7 @@ def run_task(
     system_hint: str | None = None,
     timeout: int = 300,
     seed: int = 42,
+    steer: bool | None = None,
 ) -> TaskResult:
     system = "You write correct, minimal C programs. Return only the full C source code in a single ```c block. No explanation."
     if system_hint:
@@ -212,6 +216,7 @@ def run_task(
     last_failure = None
     t0 = time.time()
     insight_ids = insight_ids or []
+    steer = (mode == "treatment") if steer is None else steer
 
     for turn_idx in range(max_turns):
         m0 = time.time()
@@ -226,6 +231,7 @@ def run_task(
                 seed=seed,
                 insight_ids=insight_ids,
                 insight_mode=("suffix_replay" if insight_ids else "off"),
+                steer=steer,
             )
         except Exception as e:
             wall = int((time.time() - m0) * 1000)

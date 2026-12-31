@@ -14,9 +14,9 @@ runtime overlays (control vectors; future: adapter scales, projectors).
 - Identity gate (required of every built server): applying a zero vector, on
   any single layer or as a multi-layer chain, must reproduce the cleared
   baseline **bit-identically** (logprob anchors and same-seed generation).
-- Apply/clear are process-global state on the server context. Sequential
-  clients (apply → run → clear) are safe; concurrent decode with different
-  boundaries races (documented in `patch/STATUS.md`).
+- Vector data is process-global state on the server context (one active
+  intervention at a time); isolation between tenants is provided by the v3
+  per-sequence mask — see below.
 
 ## Versioning
 
@@ -39,8 +39,45 @@ Limits (v2): continuation ≤ 992 tokens (`FIGTREE_LOGPROB_MAX_OUTPUTS = 1024`);
 output rows capped accordingly. Errors: `{error: {code, message, type}}`,
 HTTP 400 for invalid requests.
 
-## v3 (planned)
+## v3 (current)
 
-- Per-slot/per-request steering (no process-global race).
-- Insight admission in one call: register + apply by id list with coeffs.
+**Per-sequence steering.** `apply`/`apply-multi`/`clear` keep their v2 shapes
+and semantics, but the installed vector is **masked at the op level**: the
+crystal-layer add is `h += mask ⊗ v`, where `mask` marks only the sequences of
+requests that opted in. An empty mark set makes the vector **inert** (safe by
+default — a tenant that never opts in cannot be affected, by construction).
+Consequently:
+
+- every steerable request type takes an opt-in field: **`"steer": true`** on
+  `POST /completion`, `POST /v1/chat/completions`, and `POST /insights/logprob`;
+- marks are set when the task's sequence starts processing and dropped on slot
+  release and on `/insights/clear` (all mutation on the slot-processing
+  thread — race-free against graph builds);
+- the v3 identity gate is unchanged (zero vector == cleared, bit-identical);
+  the new **isolation gate** is: with a nonzero vector applied, an unsteered
+  request is bit-identical to the cleared baseline while a steered one differs
+  (`SteeringBackend.isolation_gate()` in `rudder/backends/base.py`);
+- v2 clients cannot steer a v3 server (their requests never carry the flag) —
+  the `patch_version: 3` handshake is what tells them;
+- cvec data is still process-global (one installed vector); the per-sequence
+  mask is the isolation mechanism. Only one vector can be active at a time,
+  shared across different steering clients.
+
+| endpoint | request delta vs v2 |
+|---|---|
+| `GET /insights/capabilities` | `patch_version: 3`, `supports` gains `"steer"` |
+| `POST /insights/logprob` | `{pairs, steer?}` — `steer: false` (default) scores the UNsteered path even while a vector is applied; `steer: true` scores under it |
+| `POST /completion` / `POST /v1/chat/completions` | `steer?: bool` (default false) opts that request's sequences into the active vector |
+| other insight endpoints | unchanged |
+
+Known v3 limits: `apply` still holds the vector for all steering clients
+simultaneously (marks decide who *receives* it); per-client vectors,
+per-slot slides, and adapter/projector channels are v4 material. Slot-count
+provisioning (2 × 256K on 17 GB) is an operator concern, not protocol.
+
+## v4 (planned)
+
+- Per-client/per-slot vector isolation + admission lists (register + apply by
+  id with coeffs).
 - `kind: conditional` artifacts (context → vector) via a serialized model blob.
+- Adapter scales and projector ops as first-class channels.

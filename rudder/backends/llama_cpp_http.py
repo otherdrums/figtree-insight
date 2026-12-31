@@ -21,6 +21,9 @@ class InsightServerClient(SteeringBackend):
         self.endpoint = endpoint.rstrip("/")
         self.timeout = timeout
         self.retries = retries
+        # v3 per-sequence steering: requests made between apply() and clear()
+        # carry steer=true (inert on v2 servers, required on v3). clear() resets.
+        self._steer_session = False
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None):
         """POST/GET with retries on transient failures (server overload behind a
@@ -56,7 +59,7 @@ class InsightServerClient(SteeringBackend):
     def _get(self, path: str) -> dict[str, Any]:
         return self._request("GET", path)
 
-    SUPPORTED_PATCH_VERSIONS = {2}
+    SUPPORTED_PATCH_VERSIONS = {2, 3}
 
     def capabilities(self) -> dict[str, Any]:
         caps = self._get("/insights/capabilities")
@@ -130,10 +133,15 @@ class InsightServerClient(SteeringBackend):
             payload["layer"] = layer
         else:
             raise ValueError("vectors, insight_id, or vector required")
-        return self._post("/insights/apply", payload)
+        result = self._post("/insights/apply", payload)
+        self._steer_session = True
+        return result
 
     def clear(self) -> dict[str, Any]:
-        return self._post("/insights/clear", {})
+        try:
+            return self._post("/insights/clear", {})
+        finally:
+            self._steer_session = False
 
     def apply_chain(self, flat: np.ndarray, layers: list[int]) -> dict[str, Any]:
         """Apply a flat (k*n_embd,) vector as per-layer slices — multi-layer chain."""
@@ -144,15 +152,24 @@ class InsightServerClient(SteeringBackend):
         assert flat.size == n * len(layers), "flat size must be len(layers) * n_embd"
         return self.apply(vectors=[(l, flat[i * n : (i + 1) * n]) for i, l in enumerate(layers)])
 
-    def logprob(self, *, pairs: list[dict[str, str]]) -> dict[str, Any]:
+    def logprob(
+        self,
+        *,
+        pairs: list[dict[str, str]],
+        steer: bool | None = None,
+    ) -> dict[str, Any]:
         """Teacher-forced logprob of continuations given prompts.
 
         pairs: [{"prompt": str, "continuation": str}, ...]
         Returns {"logprobs": [{"index", "logprob", "n_scored"}, ...]} in request order.
         The server decodes prompt+continuation and sums logsoftmax over the
-        continuation tokens under the currently applied boundary.
+        continuation tokens under the currently applied boundary (steered when
+        `steer` is true: the default mirrors the apply/clear session; v2 servers
+        ignore the flag, v3 servers require it for steering to take effect).
         """
-        return self._post("/insights/logprob", {"pairs": pairs})
+        if steer is None:
+            steer = self._steer_session
+        return self._post("/insights/logprob", {"pairs": pairs, "steer": steer})
 
     def completion(
         self,
@@ -162,7 +179,10 @@ class InsightServerClient(SteeringBackend):
         temperature: float = 0.0,
         seed: int = 0,
         n_probs: int = 0,
+        steer: bool | None = None,
     ) -> dict[str, Any]:
+        if steer is None:
+            steer = self._steer_session
         return self._post(
             "/completion",
             {
@@ -171,5 +191,6 @@ class InsightServerClient(SteeringBackend):
                 "temperature": temperature,
                 "seed": seed,
                 "n_probs": n_probs,
+                "steer": steer,
             },
         )

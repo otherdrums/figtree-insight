@@ -82,3 +82,42 @@ class SteeringBackend(ABC):
         steered = [round(p["logprob"], 12) for p in self.logprob(pairs=anchor_pairs)["logprobs"]]
         self.clear()
         return base == steered
+
+    def isolation_gate(
+        self,
+        *,
+        vector: np.ndarray | None = None,
+        layer: int | None = None,
+        anchor_pairs: list[dict[str, str]] | None = None,
+    ) -> bool:
+        """v3 per-sequence isolation gate: with a NONZERO vector applied, an
+        unsteered request must be bit-identical to the cleared baseline and a
+        steered request must differ. Only meaningful when the backend advertises
+        per-sequence steering ("steer" in capabilities().supports)."""
+        caps = self.capabilities()
+        if "steer" not in caps.get("supports", []):
+            raise RuntimeError("isolation_gate requires a v3 (per-sequence steering) backend")
+        layer = layer or caps.get("crystal_layer_default", 24)
+        anchor_pairs = anchor_pairs or [
+            {"prompt": "The capital of France is", "continuation": " Paris"},
+            {"prompt": "The capital of France is", "continuation": " London"},
+        ]
+        if vector is None:
+            rng = np.random.default_rng(7)
+            vector = rng.standard_normal(caps["n_embd"]).astype(np.float32)
+            vector *= 0.7 / (np.linalg.norm(vector) + 1e-9)
+
+        self.clear()
+        base = [round(p["logprob"], 12) for p in self.logprob(pairs=anchor_pairs)["logprobs"]]
+        self.apply(vector=np.asarray(vector, dtype=np.float32), layer=layer)
+        try:
+            steered = [
+                round(p["logprob"], 12) for p in self.logprob(pairs=anchor_pairs)["logprobs"]
+            ]
+            unsteered = [
+                round(p["logprob"], 12)
+                for p in self.logprob(pairs=anchor_pairs, steer=False)["logprobs"]
+            ]
+        finally:
+            self.clear()
+        return unsteered == base and steered != base
