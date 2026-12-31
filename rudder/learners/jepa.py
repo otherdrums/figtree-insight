@@ -63,6 +63,113 @@ class JEPA(nn.Module):
         return self(feat).squeeze(0).cpu().numpy()
 
 
+def normalize_boundary(v: np.ndarray) -> np.ndarray:
+    """L2-normalize a boundary vector (zero stays zero). Pair targets are directions."""
+    v = np.asarray(v, dtype=np.float32).reshape(-1)
+    n = float(np.linalg.norm(v))
+    return v / n if n > 0 else v
+
+
+def load_pairs(args, tasks) -> list[tuple[str, str, np.ndarray]]:
+    """Assemble (task_id, prompt, normalized_target) triples.
+
+    Sources: --boundaries JSON {task_id: npy_path} (prompts from --tasks) and
+    --pairs-extra JSONL rows {"task_id"|"prompt", "boundary": npy_path}.
+    Task ids without a matching task in --tasks are skipped with a warning.
+    """
+    pairs: list[tuple[str, str, np.ndarray]] = []
+    by_id = {t.id: t for t in tasks}
+    if args.boundaries:
+        bmap = json.loads(Path(args.boundaries).read_text())
+        for tid, path in bmap.items():
+            t = by_id.get(tid)
+            if t is None:
+                print(json.dumps({"warn": f"task {tid} not in --tasks; skipped"}))
+                continue
+            pairs.append((tid, t.prompt, normalize_boundary(np.load(path))))
+    if args.pairs_extra:
+        for line in open(args.pairs_extra):
+            row = json.loads(line)
+            tid = row.get("task_id", "extra")
+            prompt = row.get("prompt")
+            if prompt is None:
+                t = by_id.get(tid)
+                if t is None:
+                    print(json.dumps({"warn": f"pairs-extra task {tid} not in --tasks; skipped"}))
+                    continue
+                prompt = t.prompt
+            pairs.append((tid, prompt, normalize_boundary(np.load(row["boundary"]))))
+    return pairs
+
+
+def train_pairs(args, tasks) -> None:
+    """Dense supervised pair training: task text -> SPSA-found boundary direction.
+
+    JEPA-style principle: distract the target - the objective lives entirely on
+    the (prompt, boundary) embedding pairs, never on a sampled utility scalar,
+    so training needs no inference server at all.
+    """
+    torch.manual_seed(args.seed)
+    np.random.seed(args.seed)
+    device = torch.device(
+        "cuda"
+        if args.device == "cuda" or (args.device == "auto" and torch.cuda.is_available())
+        else "cpu"
+    )
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(args.seed)
+
+    pairs = load_pairs(args, tasks)
+    if not pairs:
+        raise SystemExit("no pairs loaded (empty --boundaries and no --pairs-extra)")
+    dim = args.dim or int(pairs[0][2].size)
+    print(
+        json.dumps(
+            {
+                "mode": "pairs",
+                "n_pairs": len(pairs),
+                "dim": dim,
+                "device": str(device),
+                "tasks": [tid for tid, _, _ in pairs],
+            }
+        )
+    )
+
+    model = JEPA(out=dim).to(device)
+    opt = torch.optim.Adam(model.parameters(), lr=args.lr)
+    feats = [(tid, _ngram_features(p), torch.from_numpy(y).to(device)) for tid, p, y in pairs]
+    log_every = max(1, args.epochs // 10)
+
+    for epoch in range(args.epochs):
+        model.train()
+        order = np.random.permutation(len(feats))
+        total = 0.0
+        for i in order:
+            tid, x, y = feats[i]
+            pred = model(x.unsqueeze(0).to(device))
+            loss = torch.mean((pred - y) ** 2)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            total += float(loss)
+        if epoch % log_every == 0 or epoch == args.epochs - 1:
+            cos = []
+            model.eval()
+            with torch.no_grad():
+                for tid, x, y in feats:
+                    pr = model(x.unsqueeze(0).to(device)).squeeze(0)
+                    c = float(torch.dot(pr, y) / (pr.norm() + 1e-9))
+                    cos.append((tid, round(c, 3)))
+            print(
+                json.dumps(
+                    {"epoch": epoch, "loss": round(total / len(feats), 4), "cos_per_task": cos}
+                )
+            )
+
+    torch.save(model.state_dict(), args.out)
+    print(json.dumps({"saved": args.out, "mode": "pairs"}))
+
+
 def reward_on(task, client, model, boundary, layer):
     """Apply boundary, run one-turn generation, return test-fraction reward [0..1]."""
     client.apply(vector=boundary, layer=layer)
@@ -86,9 +193,28 @@ def reward_on(task, client, model, boundary, layer):
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tasks", required=True)
-    ap.add_argument("--train-ids", required=True)
-    ap.add_argument("--endpoint", required=True)
-    ap.add_argument("--model", required=True)
+    ap.add_argument(
+        "--pairs",
+        action="store_true",
+        help="pairs mode: supervised task->boundary training from SPSA-found "
+        "artifacts (--boundaries/--pairs-extra). No server needed.",
+    )
+    ap.add_argument(
+        "--boundaries",
+        default=None,
+        help="JSON {task_id: npy_path} of trained per-task boundaries (pairs mode)",
+    )
+    ap.add_argument(
+        "--pairs-extra",
+        default=None,
+        help='JSONL rows {"task_id"|"prompt", "boundary": npy_path} (pairs mode)',
+    )
+    ap.add_argument(
+        "--dim", type=int, default=None, help="boundary dim (pairs mode; inferred if absent)"
+    )
+    ap.add_argument("--train-ids", default=None)
+    ap.add_argument("--endpoint", default=None)
+    ap.add_argument("--model", default=None)
     ap.add_argument("--layer", type=int, default=None)
     ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--samples", type=int, default=8)
@@ -98,6 +224,14 @@ def main() -> None:
     ap.add_argument("--device", default="auto", help="auto (cuda if available) | cpu | cuda")
     ap.add_argument("--out", default="jepa.pt")
     args = ap.parse_args()
+
+    if args.pairs:
+        train_pairs(args, load_tasks(args.tasks))
+        return
+    if not args.train_ids:
+        raise SystemExit("--train-ids required unless --pairs")
+    if not (args.endpoint and args.model):
+        raise SystemExit("--endpoint and --model required unless --pairs")
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
