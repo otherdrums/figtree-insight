@@ -20,8 +20,8 @@ lives in the external boundary and the insight store.
 │  hidden stdin/stdout tests           │           │  /insights/{capabilities,register,  │
 │                                      │           │   apply,clear,logprob}               │
 │ learners                             │           │  control-vector injection:           │
-│  SPSA (insight/learn.py)             │ logprob ◀─│   h_L += v at layer 24               │
-│  JEPA-ish predictor (insight/jepa.py)│  reward   └──────────────────────────────────────┘
+│  SPSA (rudder/learners/spsa.py)             │ logprob ◀─│   h_L += v at layer 24               │
+│  JEPA-ish predictor (rudder/learners/jepa.py)│  reward   └──────────────────────────────────────┘
 │ insight store (SQLite + tensors)     │
 └──────────────────────────────────────┘
 ```
@@ -33,13 +33,13 @@ lives in the external boundary and the insight store.
 | Crystal-layer boundary injection (`/insights/{register,apply,clear}`) | ✅ verified — zero vector == baseline (bit-identical greedy); a random non-zero vector steers logits |
 | Dense reward endpoint (`/insights/logprob`, teacher-forced logprob of a continuation under the applied boundary) | ✅ verified — per-token logprobs; anchors " Paris" ≈ −1.09 vs " London" ≈ −6.91 |
 | Stock baseline (authoritative) | ✅ measured — 5-seed single-turn sweep on hard15: **mean 66.7%** (see `RESULTS.md`) |
-| Dense-reward SPSA training (`insight/learn.py --reward dense`) | ✅ works — rank-32 worst-token SPSA produced the boundaries used in the treatment result |
+| Dense-reward SPSA training (`rudder/learners/spsa.py --reward dense`) | ✅ works — rank-32 worst-token SPSA produced the boundaries used in the treatment result |
 | **Treatment-vs-stock 5-seed single-turn comparison** | ✅ **DONE — +12.0pt** (66.7% → 78.7%, every seed improved; hard09 0/12 → 12/12 focused) |
 | Joint multi-layer chains (`--layers 24,36`, server `vectors` apply) | ✅ **DONE — chaining with cancellation fixed**: one jointly-trained chain nails hard09 12/12 while members never drop below stock; naive summed vectors annihilated hard11 to 1/5. Weak member leg dilutes in joint objective (fixed knob: `--task-weights`; M2 running) |
 | Composition/transfer ablation (comp02, matched seeds) | ✅ **DONE — the transfer facts**: cross-task vectors and failure records do NOT transfer (all 0/12); own-failure contrast = the whole effect (3/12) |
-| P2P insight pool (`insight/pool.py`, mailbox bundles, failure records + provenance) | ✅ built & verified — currency list locked to data: same-task vectors, per-site fresh failures, methods/outcomes |
-| JEPA predictor (`insight/jepa.py`, n-gram hash → small MLP → boundary) | 🧱 built — GPU training works (Quadro); REINFORCE still on the sparse reward, dense upgrade is the obvious next sprint |
-| Reward surrogate + collector (`insight/collect.py`, `insight/surrogate.py`) | 🧱 built — local gradient estimates so the inference box isn't hammered; not yet trained |
+| P2P insight pool (`rudder/core/pool.py`, mailbox bundles, failure records + provenance) | ✅ built & verified — currency list locked to data: same-task vectors, per-site fresh failures, methods/outcomes |
+| JEPA predictor (`rudder/learners/jepa.py`, n-gram hash → small MLP → boundary) | 🧱 built — GPU training works (Quadro); REINFORCE still on the sparse reward, dense upgrade is the obvious next sprint |
+| Reward surrogate + collector (`rudder/learners/collect.py`, `rudder/learners/surrogate.py`) | 🧱 built — local gradient estimates so the inference box isn't hammered; not yet trained |
 | BYOL encoder pretrain (`insight/pretrain.py`) | ✅ runs on the Quadro GPU — but with 15 tasks the representation collapses (loss → ~1e-6); needs more data, demo only |
 | Treatment sweep runner (`scripts/run_treatment.py`) | ✅ used — per-task boundary retrieval, diffs vs stock, per-seed dirs |
 
@@ -137,7 +137,7 @@ See `RESULTS.md` for the full tables. In one line:
 2. Move the **JEPA predictor** to the dense reward (it currently optimizes a
    sparse pass/fail reward, which is degenerate); the BYOL pretrain gives a
    warm start once there's enough task data.
-3. Train the **reward surrogate** from `insight/collect.py` samples so SPSA
+3. Train the **reward surrogate** from `rudder/learners/collect.py` samples so SPSA
    gradients can be estimated locally on the control host.
 4. Run the **treatment-vs-stock 5-seed single-turn comparison**
    (`scripts/run_treatment.py`: same binary, same seeds, boundary applied via

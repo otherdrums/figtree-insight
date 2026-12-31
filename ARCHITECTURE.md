@@ -11,7 +11,7 @@
 │    stdin/stdout tests, failure modes         │            │  • /insights/capabilities                     │
 │  • events.jsonl + JSON/MD/CSV summaries      │            │  • /insights/register | apply | clear         │
 │                                              │            │  • /insights/logprob (teacher-forced reward)  │
-│ insight store (insight/store.py + graph.py)      │  logprob   │  • control-vector injection h_L += v, layer 24 │
+│ insight store (rudder/core/store.py + graph.py)      │  logprob   │  • control-vector injection h_L += v, layer 24 │
 │  • SQLite: insights, trajectories, turns,        │◀─ reward ──│    (llama_adapter_cvec; weights never change) │
 │    edges, metrics + tensors/ *.npy               │            └───────────────────────────────────────────────┘
 │  • graph: compose_of edges, composite nodes,     │
@@ -19,9 +19,9 @@
 │  • composition policies (sum/norm/gs/delta)      │
 │                                              │
 │ learners (all on the control host)           │
-│  • SPSA (insight/learn.py): gradient-free    │
+│  • SPSA (rudder/learners/spsa.py): gradient-free    │
 │    hill-climbing on the dense logprob reward │
-│  • predictor (insight/jepa.py): n-gram hash  │
+│  • predictor (rudder/learners/jepa.py): n-gram hash  │
 │    -> small MLP -> boundary vector           │
 │  • reward surrogate (collect.py+surrogate.py)│
 │  • BYOL pretrain (pretrain.py, local)        │
@@ -88,7 +88,7 @@ requests for bookkeeping; the actual steering comes from the applied boundary.)
 - Dedupe: cosine threshold against stored tensors (`find_near_duplicates`).
 - Retrieval: top-k by utility score (simple v0.1; embedding-based retrieval planned).
 
-### 3.5) Insight graph / composition (implemented — `insight/graph.py`)
+### 3.5) Insight graph / composition (implemented — `rudder/core/graph.py`)
 
 Single-task boundaries are leaves. An unseen task maps to a **tree path** of
 stored boundaries, composed into one vector client-side — the server, its
@@ -127,7 +127,7 @@ same single-vector apply endpoint). The graph:
 - Composite evaluation suite: `data/tasks/composite.jsonl` (chained-skill
   tasks unseen in any training run) + `data/graphs/composite-spec.json`.
 
-### 3.6) Insight pool / P2P exchange (implemented — `insight/pool.py`)
+### 3.6) Insight pool / P2P exchange (implemented — `rudder/core/pool.py`)
 
 For agent swarms: harvesting sites exchange negative knowledge through
 **mailboxes** of bundles (export/import/sync; `scripts/pool_cli.py`). Design
@@ -157,7 +157,7 @@ follows directly from the graph-v2 measurement:
 
 ### 4) Learners (control host; all on the Quadro GPU where torch is involved)
 
-- **SPSA** (`insight/learn.py`): gradient-free two-point estimation on the dense
+- **SPSA** (`rudder/learners/spsa.py`): gradient-free two-point estimation on the dense
   reward = mean per-token teacher-forced gold-solution logprob
   (`/insights/logprob`). Smooth in the boundary → real gradient signal, unlike
   the earlier sparse pass/fail reward (zero gradient on all-fail tasks).
@@ -171,12 +171,12 @@ follows directly from the graph-v2 measurement:
     than only pull toward gold.
   - `--init`: resume SPSA from a previously trained vector (projected into the
     subspace when `--rank` is used).
-- **Reward collector + surrogate** (`insight/collect.py`, `insight/surrogate.py`):
+- **Reward collector + surrogate** (`rudder/learners/collect.py`, `rudder/learners/surrogate.py`):
   sample `(task, boundary) → per-token logprob` pairs from the server when it is
   idle, then fit a small MLP regressor that predicts the reward locally. Lets
   SPSA estimate gradients without hammering the inference box; the server is
   still the ground truth for occasional recalibration. **Built, not yet trained.**
-- **Predictor** (`insight/jepa.py`): character n-gram (1–4) hashing → 8192-dim
+- **Predictor** (`rudder/learners/jepa.py`): character n-gram (1–4) hashing → 8192-dim
   sparse features → small MLP (`8192→256→256→2048`) → L2-normalized boundary
   scaled by a learned scalar. Trains via REINFORCE-style updates against the
   frozen model over HTTP, on the Quadro GPU (torch 2.16.0+cu132).
@@ -223,7 +223,7 @@ Boundary **training is in progress**; no verified lift is claimed yet.
 5. **Treat** — `scripts/run_treatment.py` applies the boundary, runs the same
    5-seed suite, and diffs stock vs treatment; `/insights/clear` restores
    baseline afterwards.
-6. **Chain** — for an unseen task, `insight/graph.py` resolves a path of stored
+6. **Chain** — for an unseen task, `rudder/core/graph.py` resolves a path of stored
    boundaries and composes it (sum/norm/gs) or trains a delta on top (`--base`);
    `scripts/run_graph.py` runs the arms and compares against the same-seed stock
    baseline; outcomes propagate utility along `compose_of` edges.

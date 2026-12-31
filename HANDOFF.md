@@ -51,17 +51,17 @@ ever updating model weights.
    and returns empty content (that was the "60% baseline" era). Harness always
    sends `reasoning_effort="none"` + fixed seed, temp 0.2.
 5. **Cool, verified machinery:**
-   - `insight/learn.py` — SPSA on the dense reward (`--reward dense`, default;
+   - `rudder/learners/spsa.py` — SPSA on the dense reward (`--reward dense`, default;
      apply ±delta vector → logprob → gradient step, norm-capped; `--log` for
      per-iteration JSONL).
-   - `insight/jepa.py` — n-gram-hash → MLP → boundary predictor, REINFORCE,
+   - `rudder/learners/jepa.py` — n-gram-hash → MLP → boundary predictor, REINFORCE,
      `--device cuda` (GPU-aware).
-   - `insight/collect.py` + `insight/surrogate.py` — harvest (task, boundary,
+   - `rudder/learners/collect.py` + `rudder/learners/surrogate.py` — harvest (task, boundary,
      reward) samples; fit a local reward surrogate (built, not yet trained).
    - `insight/pretrain.py` — BYOL-style encoder pretrain, local on the Quadro
      (runs; collapses on 15 tasks — demo only).
-   - `insight/client.py` — matches the live server API exactly.
-   - `insight/store.py` — SQLite store + tensors, dedupe, utility.
+   - `rudder/backends/llama_cpp_http.py` — matches the live server API exactly.
+   - `rudder/core/store.py` — SQLite store + tensors, dedupe, utility.
    - `bench/` — runner/sweep/validate/report; sweeps emit per-task matrices.
    - `scripts/run_treatment.py` — the treatment arm: apply boundary,
      5-seed suite, stock-vs-treatment delta table (**used for the +12.0pt result**; supports `--boundaries <json>` for per-task retrieval).
@@ -69,7 +69,7 @@ ever updating model weights.
      — the experiment notebook.
 6. Control host now has CUDA torch on the Quadro (torch 2.16.0+cu132; PyTorch
    CUDA 13.x still supports Turing sm_75 — only Maxwell/Pascal/Volta dropped),
-   so `insight/jepa.py --device cuda` trains on the GPU.
+   so `rudder/learners/jepa.py --device cuda` trains on the GPU.
 
 ## DON'T rediscover — key gotchas
 
@@ -93,7 +93,7 @@ ever updating model weights.
   Treat → apply, sweep, clear. (The bench client's `insight_ids` chat fields are
   bookkeeping only; steering comes from the applied boundary.)
 - **Sparse reward is degenerate** (zero gradient on all-fail tasks). Always
-  use the dense logprob reward for SPSA. `insight/jepa.py` still uses sparse —
+  use the dense logprob reward for SPSA. `rudder/learners/jepa.py` still uses sparse —
   moving it to dense is pending work.
 - **Reward construction (three stacked bugs, all fixed — do not regress):**
   1. The logprob endpoint must tokenize with `parse_special=true` (ChatML markers
@@ -102,7 +102,7 @@ ever updating model weights.
      first token ~30 nats).
   3. The continuation must be the **fenced** gold (`"```c\n" + gold + "\n```"`),
      not the bare code — the model emits the fence.
-  `insight/learn.py`'s `chat_prompt_for` / `gold_continuation` encode all three.
+  `rudder/learners/spsa.py`'s `chat_prompt_for` / `gold_continuation` encode all three.
 - **Reward shaping**: mean per-token logprob is swamped by certain tokens;
   `--reward-shape worst` (worst 10%) is what produced the working boundaries.
   `--shape min` is sharper but noisier.
@@ -119,7 +119,7 @@ ever updating model weights.
   sweeps and same-seed comparisons; single-seed numbers are anecdotes.
 - `insight/trainer.py` is **stale** (predates the live client API — its
   `register_insight`/`props` calls don't exist in `client.py`). The active
-  learner paths are `insight/learn.py` and `insight/jepa.py`. Don't wire docs
+  learner paths are `rudder/learners/spsa.py` and `rudder/learners/jepa.py`. Don't wire docs
   or scripts to `trainer.py` without first syncing it to the client.
 - Repo files: patches live in `rudder_server/patch/`; the patched source tree and
   builds are **outside this repo** (see `rudder_server/HANDOFF.local.md`).
@@ -142,8 +142,8 @@ ever updating model weights.
 4. **hard05 / hard14 on hard15**: re-try with the contrastive recipe that
    worked on comp02 (200 iters, worst-shape, --bad-dir = baseline events),
    possibly multi-layer.
-5. **Reward surrogate on the Quadro** — `insight/collect.py` harvest (run when
-   the inference box is idle), fit with `insight/surrogate.py`, point SPSA
+5. **Reward surrogate on the Quadro** — `rudder/learners/collect.py` harvest (run when
+   the inference box is idle), fit with `rudder/learners/surrogate.py`, point SPSA
    gradient estimates at it (recalibrate every K iters).
 6. Optional cross-check worth having: patched-no-insight vs stock at the
    benchmark level (should be bit-identical by construction; zero-cvec ==
