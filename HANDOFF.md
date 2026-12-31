@@ -207,20 +207,27 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    teacher-context-style.jsonl, logprobs −19..−62; phase 2 SPSA on worst-10%
    of (student−teacher) gaps, bare prompt) + 4/4 offline tests
    (`tests/test_distill.py`); `Task.context` field + `run_task(system_extra=)`
-   keep train/eval prompts aligned (context in system, verbatim). Bare-vs-
-   context 5-seed arms were RUNNING (bare arm partial: 0/5 across 6 tasks so
-   far = the conventions genuinely don't appear bare — good distillable
-   signal) and were SIGTERM'd for the server incidents; RERUN the arms, then
-   distill 2 representative tasks, then the 4-arm comparison.
+   keep train/eval prompts aligned (context in system, verbatim). IN FLIGHT
+   on the NCMOE=24/512K config: re-baseline (75 gens) + bare-vs-context
+   5-seed arms (60 gens, `scripts/arms_context.py`), teacher re-collection
+   queued (`teacher-context-style-ncmoe24.jsonl` — the old archive is
+   numerics-stale). Ready: `scripts/arms4way.py` (bare/context/vector/
+   vector+context acceptance test). Then: distill 2 representative tasks
+   (ctx_hex_sum, ctx_ans_max), then the 4-arm comparison.
 3. **Adapter feasibility probe** (`docs/DESIGN.md` §2): hour-one MoE+quant
    load test on the furnace tree, license source, speed/VRAM, scale-0 gate.
    Kill cheaply if the MoE/IQ3_XXS conversion fails. Policy adopted: base
    frozen, overlay artifacts allowed (wording updated repo-wide).
-4. **Second backend** (proves the SteeringBackend split): an HF/transformers
-   backend (local) — same contract, own identity gate; enabler for adapter
-   training, distillation on small models, and the surrogate
-   (`rudder/learners/collect.py`+`surrogate.py`, then point SPSA gradient
-   estimates at it, recalibrate every K iters).
+4. **Second backend** (proves the SteeringBackend split) — **SHIPPED
+   (2026-12-31)**: `rudder/backends/hf.py` (HFLocalBackend, implementation
+   #2 of the contract; torch 2.16 + transformers 5.27, local CPU) + 10/10
+   offline tests incl. a drop-in proof (distill reward runs unmodified
+   against it; zero residual reproduces the teacher exactly). Pulled ahead
+   of item 3 because the adapter probe needs the furnace tree on synapse-2
+   while it serves tenants. Enabler for adapter training, distillation on
+   small models, and the surrogate (`rudder/learners/collect.py`+
+   `surrogate.py`, then point SPSA gradient estimates at it, recalibrate
+   every K iters).
 5. **Context-conditional predictor** — the 2026 steering literature (SVF,
    FineSteer) says static vectors misalign out of context; `rudder/learners/jepa.py`
    is the scaffold. Dense-reward it and train on the Quadro. Per the JEPA
