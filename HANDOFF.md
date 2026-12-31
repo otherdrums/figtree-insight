@@ -1,4 +1,4 @@
-# figtree-insight — handoff / current state
+# rudder (fka figtree-insight) — handoff / current state
 
 Use this to resume work (including after context compaction). Ground truth
 below; operational machine details live in `rudder_server/HANDOFF.local.md`
@@ -7,10 +7,12 @@ below; operational machine details live in `rudder_server/HANDOFF.local.md`
 ## Goal (one line)
 
 Frozen Qwen4-35B-A3B (Q3_XXS, Radeon VII server) + a small external
-predictor/learner (control host, Quadro T1000) that injects a **residual
-boundary** (control vector at the crystal layer, default 24 of 40, n_embd 2048)
-to improve single-turn C-task pass rate and reduce turns-to-solution — without
-ever updating model weights.
+learner (control host, Quadro T1000) that injects **residual steering
+vectors** (h_L += v, crystal layer default 24 of 40, n_embd 2048) to improve
+single-turn C-task pass rate — without ever updating model weights. The
+system is packaged as **rudder**: a methodology-agnostic substrate
+(backends/core) with learner plugins, and **rudder-server**: the llama.cpp
+overlay speaking the versioned protocol.
 
 ## The one experiment that matters (DONE — 2026-12-30)
 
@@ -31,6 +33,32 @@ ever updating model weights.
 - Full per-technique trail in `results/INDEX.md` + `results/experiments.jsonl`.
   Multi-turn repair results are a *different* capability and must never be
   presented as residual-insight gains.
+
+## Composition & transfer — the graph era results (2026-12-30)
+
+Everything below was measured paired/seeded on this same server config; raw
+trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
+
+- **Naive chaining cancels + crosstalks.** Summed independent vectors applied
+  globally: hard11 **5/5→1/5** (annihilated), hard15 −2, hard08 −1; +9.3pt.
+- **Joint chains fix cancellation.** One multi-layer chain (24+36), trained by
+  ONE objective over hard09+hard11: hard09 focus **3/12→12/12**; with
+  `--task-weights hard11:3` the same chain applied GLOBALLY matched the
+  per-task record **+12.0pt (78.7%) with ZERO holdout damage** — first
+  composed artifact to equal per-task. BUT the joint objective allocates
+  capacity unevenly: hard11 never recovers its per-task level (sweep seeds
+  1/5 vs its own boundary 5/5). Next knob: per-layer ownership.
+- **Transfer facts (matched seeds, comp02 0/12 stock):** static vector
+  transfer = nothing; cross-task failure-record contrast = nothing (retrieved
+  scored ABOVE gold, −0.84 gap); chained/parent-seeded init = 0/12; gold-only
+  200 iters = 0/12. The ONLY crossing recipe for unseen tasks: **single-layer,
+  from-scratch, own-failure contrast** (2–3/12 across draws).
+- **Pool currency locked to data**: same-task vectors (task_id match, +12pt
+  case), per-site fresh failure harvest, methods/outcomes. Cross-site records
+  don't transfer as contrast targets.
+- **Server**: protocol v2 live (`patch_version: 2`, `apply-multi`, logprob
+  cap 992); identity gate implemented in the backend contract. **License:
+  plain MIT.**
 
 ## DONE and VERIFIED
 
@@ -58,7 +86,7 @@ ever updating model weights.
      `--device cuda` (GPU-aware).
    - `rudder/learners/collect.py` + `rudder/learners/surrogate.py` — harvest (task, boundary,
      reward) samples; fit a local reward surrogate (built, not yet trained).
-   - `insight/pretrain.py` — BYOL-style encoder pretrain, local on the Quadro
+   - `rudder/learners/pretrain.py` — BYOL-style encoder pretrain, local on the Quadro
      (runs; collapses on 15 tasks — demo only).
    - `rudder/backends/llama_cpp_http.py` — matches the live server API exactly.
    - `rudder/core/store.py` — SQLite store + tensors, dedupe, utility.
@@ -117,7 +145,7 @@ ever updating model weights.
   Any CPU↔GPU placement change → redo baselines. Final config: NCMOE=12.
 - **Seed variance is real**: several tasks flip per seed. Always 5-seed
   sweeps and same-seed comparisons; single-seed numbers are anecdotes.
-- `insight/trainer.py` is **stale** (predates the live client API — its
+- `rudder/learners/trainer.py` is **stale** (predates the live client API — its
   `register_insight`/`props` calls don't exist in `client.py`). The active
   learner paths are `rudder/learners/spsa.py` and `rudder/learners/jepa.py`. Don't wire docs
   or scripts to `trainer.py` without first syncing it to the client.
@@ -126,43 +154,50 @@ ever updating model weights.
 
 ## Next sprint (in order)
 
-1. **M2/M3 in flight**: balanced joint objective (`--task-weights`, fixes the
-   hard11-leg dilution measured in the M1 sweep: joint chain 1/5 vs own
-   boundary 5/5 on sweep seeds) and the fusion arm — comp02 multi-layer chain
-   with own-failure contrast, plus a parent-seeded variant (hard05@24,
-   hard14@36 as `--base`). Matched seeds (870000) for the comp02 protocol.
-2. **Known-task deployment stays per-task**: per-task boundaries = +12.0pt
-   with zero holdout moves; global/composed application disturbs ~2 holdout
-   tasks regardless of composition (hard15 −2, hard08 −1 in both the sum and
-   the joint chain). Chains are for one-artifact-many-tasks and composites.
-3. **Context-conditional predictor** — the 2026 steering literature (SVF,
-   FineSteer) says static vectors misalign out of context; `jepa.py` is the
-   scaffold. Dense-reward it (replace sparse REINFORCE with apply→logprob) and
-   train on the Quadro. Candidate first conditional input: task n-gram hash.
-4. **hard05 / hard14 on hard15**: re-try with the contrastive recipe that
-   worked on comp02 (200 iters, worst-shape, --bad-dir = baseline events),
-   possibly multi-layer.
-5. **Reward surrogate on the Quadro** — `rudder/learners/collect.py` harvest (run when
-   the inference box is idle), fit with `rudder/learners/surrogate.py`, point SPSA
-   gradient estimates at it (recalibrate every K iters).
+1. **Per-layer ownership in joint chains** (`--layer-owns id:layer,...`):
+   each member task's gradient only updates the slices of the layers it owns —
+   the fix for the hard11 dilution (M1/M2: hard09 dominates the shared
+   gradient). Being implemented; verify on the hard09+hard11 sweep protocol
+   (hard11 1/5→5/5 with hard09 ≥4/5 = success).
+2. **Context-conditional predictor** — the 2026 steering literature (SVF,
+   FineSteer) says static vectors misalign out of context; `rudder/learners/jepa.py`
+   is the scaffold. Dense-reward it and train on the Quadro. Per the JEPA
+   discussion: distract the target — predict SPSA-found (task → boundary)
+   embedding pairs, not the utility scalar.
+3. **hard05 / hard14 on hard15**: re-try with the contrastive recipe that
+   worked on comp02 (200 iters, worst-shape, `--bad-dir` = own baseline
+   events), possibly single-layer.
+4. **Second backend** (proves the SteeringBackend split): an HF/transformers
+   backend (local) — same contract, own identity gate; target the surrogate
+   too (`rudder/learners/collect.py`+`surrogate.py`, then point SPSA gradient
+   estimates at it, recalibrate every K iters).
+5. **Reputation/hygiene**: separate-`rudder-server` repo at the first stable
+   protocol tag (parked; PROTOCOL.md v3 sketches per-slot steering, insight
+   admission lists, conditional artifacts). Rename remaining docs branding
+   (README/ARCHITECTURE narrative) — subagent underway.
 6. Optional cross-check worth having: patched-no-insight vs stock at the
    benchmark level (should be bit-identical by construction; zero-cvec ==
    baseline already shown).
 
 ## Repo layout (quick map)
 
-- `rudder_server/patch/insight-v2.diff` — canonical combined overlay diff
-  (cvec endpoints + logprob task). `patch_cvec.py` + `patch_logprob_task.py` —
-  reproducible application scripts. `STATUS.md` — patch-level findings.
-- `rudder_server/patch/insight-v1.patch` — v1 (embd-prefix) overlay; **superseded**
-  (see `insight_v1_reference.md`).
-- `bench/` — runner/sweep/validate/reports. `data/tasks/hard15.jsonl` — suite.
-- `insight/` — client, learn (SPSA), jepa (predictor), collect + surrogate
-  (reward model), pretrain (BYOL), store, schema.
-- `scripts/` — `run_treatment.py` (treatment arm), `record_exp.py` (notebook).
-- `results/runs/` — raw runs (gitignored); `results/experiments.jsonl` +
-  `results/INDEX.md` — the committed experiment notebook; `results/sample-*/` —
-  sanitized historical-era summaries.
+- `rudder/` — the library (v0.2.0, MIT):
+  - `rudder/backends/` — `SteeringBackend` contract (steer+score+identity
+    gate) + `llama_cpp_http.py` reference implementation (patch_version
+    handshake).
+  - `rudder/core/` — methodology-blind substrate: `insight.py` (artifact +
+    config fingerprint), `store.py`, `graph.py`, `pool.py`.
+  - `rudder/learners/` — plugin methodologies: `spsa.py` (dense/contrast,
+    ranks, `--task-weights`, multi-layer), `jepa.py`, `collect.py`+
+    `surrogate.py`, `pretrain.py`, `trainer.py` (stale — do not wire).
+- `rudder_server/` — the llama.cpp overlay package: `patch/` recipes +
+  canonical diffs + `STATUS.md`, `PROTOCOL.md` (v2), `scripts/` (launcher).
+- `bench/` — runner/sweep/validate/reports. `data/tasks/` — hard15.jsonl +
+  composite.jsonl; `data/graphs/composite-spec.json`.
+- `scripts/` — `run_treatment.py` (+`--layers`), `run_graph.py`,
+  `focus_test.py` (+`--layers`), `pool_cli.py`, `record_exp.py`.
+- `results/experiments.jsonl` + `results/INDEX.md` — the committed experiment
+  notebook; `results/runs/` — raw runs (gitignored).
 - Docs: `README`, `ARCHITECTURE`, `THEORY`, `DATA`, `RESULTS`, `DEMO`,
   `ATTRIBUTION`, this file.
 
