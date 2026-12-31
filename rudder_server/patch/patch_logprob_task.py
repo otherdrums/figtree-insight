@@ -302,6 +302,7 @@ p = p.replace(
 k = """    this->post_insight_clear = [this](const server_http_req &) {
         auto res = create_response();
         llama_set_adapter_cvec(this->ctx_server.ctx_tgt, nullptr, 0, 0, 0, 0);
+        steering_state().active.store(false);
         res->ok(json{{"ok", true}});
         return res;
     };
@@ -310,6 +311,7 @@ assert k in p
 handler = """    this->post_insight_clear = [this](const server_http_req &) {
         auto res = create_response();
         llama_set_adapter_cvec(this->ctx_server.ctx_tgt, nullptr, 0, 0, 0, 0);
+        steering_state().active.store(false);
         res->ok(json{{"ok", true}});
         return res;
     };

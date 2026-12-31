@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -38,4 +40,17 @@ struct insight_registry {
 inline insight_registry & global_insight_registry() {
     static insight_registry r;
     return r;
+}
+
+// figtree v3: steering-window state. While active, requests that did not opt
+// in ("steer": true) wait; apply() refreshes last_ms, clear() ends the
+// session, and a stale session (crashed client) auto-releases after 120 s.
+struct steering_state_t {
+    std::atomic<bool>    active{false};
+    std::atomic<int64_t> last_ms{0};
+};
+
+inline steering_state_t & steering_state() {
+    static steering_state_t s;
+    return s;
 }
