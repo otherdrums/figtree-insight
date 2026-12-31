@@ -42,6 +42,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
             temperature=args.temperature,
             max_tokens=args.max_tokens,
             seed=seed,
+            gap=args.gap,
         )
         run_meta = {
             "tasks": args.tasks,

@@ -35,6 +35,12 @@ def main() -> None:
         default=",".join(map(str, STOCK_SEEDS)),
         help="comma-separated seeds",
     )
+    ap.add_argument(
+        "--gap",
+        type=float,
+        default=0.0,
+        help="seconds to sleep between generations (politeness under contention)",
+    )
     args = ap.parse_args()
 
     tasks = load_tasks(args.tasks)
@@ -78,6 +84,10 @@ def main() -> None:
                     json.dumps({"arm": arm, "task": t.id, "seed": s, "ok": r.success}),
                     flush=True,
                 )
+                if args.gap:
+                    import time
+
+                    time.sleep(args.gap)
             per_task[t.id] = passes
             print(json.dumps({arm: per_task}), flush=True)
         per_arm[arm] = per_task

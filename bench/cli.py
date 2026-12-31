@@ -138,6 +138,12 @@ def main() -> None:
     sw.add_argument("--split", default=None)
     sw.add_argument("--limit", type=int, default=None)
     sw.add_argument(
+        "--gap",
+        type=float,
+        default=0.0,
+        help="seconds to sleep between generations (politeness under shared-GPU contention)",
+    )
+    sw.add_argument(
         "--tag",
         default="",
         help="Technique label recorded in run metadata (for experiment tracking)",

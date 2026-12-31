@@ -97,6 +97,8 @@ def _chat_completion(
     temperature: float = 0.2,
     max_tokens: int = 1024,
     timeout: int = 300,
+    retries: int = 2,
+    retry_delay: float = 10.0,
     seed: int = 42,
     insight_ids: list[str] | None = None,
     insight_mode: str = "off",
@@ -117,9 +119,25 @@ def _chat_completion(
         payload["insight_mode"] = insight_mode
     if steer:  # figtree v3: opt this request's sequences into the applied cvec
         payload["steer"] = True
-    r = requests.post(url, json=payload, timeout=timeout)
-    r.raise_for_status()
-    return r.json()
+    last: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            r = requests.post(url, json=payload, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except requests.HTTPError as e:
+            # 5xx = transient server-side condition (overload, slots busy) -> retry;
+            # 4xx = our request is wrong -> never retry
+            if e.response is not None and e.response.status_code >= 500:
+                last = e
+            else:
+                raise
+        except (requests.ReadTimeout, requests.ConnectionError) as e:
+            last = e
+        if attempt < retries:
+            time.sleep(retry_delay * (attempt + 1))
+    assert last is not None
+    raise last
 
 
 def _extract_code(text: str) -> str:
@@ -202,7 +220,9 @@ def run_task(
     insight_ids: list[str] | None = None,
     system_hint: str | None = None,
     system_extra: str = "",
-    timeout: int = 300,
+    timeout: int = 600,
+    retries: int = 2,
+    retry_delay: float = 10.0,
     seed: int = 42,
     steer: bool | None = None,
 ) -> TaskResult:
@@ -232,6 +252,8 @@ def run_task(
                 temperature=temperature,
                 max_tokens=max_tokens,
                 timeout=timeout,
+                retries=retries,
+                retry_delay=retry_delay,
                 seed=seed,
                 insight_ids=insight_ids,
                 insight_mode=("suffix_replay" if insight_ids else "off"),
@@ -385,7 +407,7 @@ def run_task(
     )
 
 
-def run_suite(tasks: list[Task], **kwargs: Any) -> list[TaskResult]:
+def run_suite(tasks: list[Task], *, gap: float = 0.0, **kwargs: Any) -> list[TaskResult]:
     results = []
     for task in tasks:
         print(f"[bench] {task.id} ...", flush=True)
@@ -395,4 +417,6 @@ def run_suite(tasks: list[Task], **kwargs: Any) -> list[TaskResult]:
             flush=True,
         )
         results.append(r)
+        if gap:
+            time.sleep(gap)
     return results
