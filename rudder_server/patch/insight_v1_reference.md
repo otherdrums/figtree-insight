@@ -4,7 +4,7 @@
 > was abandoned: llama.cpp rejects mixed embd+token batches and the embd-input
 > path is wired for vision inputs only. The working overlay uses llama.cpp
 > **control vectors** at the crystal layer instead — see
-> `server/patch/README.md`, `server/patch/STATUS.md`, and the canonical
+> `rudder_server/patch/README.md`, `rudder_server/patch/STATUS.md`, and the canonical
 > `insight-v2.diff`. This file is kept only as a historical record of the
 > request-surface thinking; the endpoint shapes below are *not* the live API
 > (notably `/insights/loss` never shipped — the teacher-forced logprob endpoint

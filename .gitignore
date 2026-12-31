@@ -35,3 +35,4 @@ server/*.local.md
 .figtree/
 checkpoints/
 server/HANDOFF.local.md
+rudder_server/HANDOFF.local.md
