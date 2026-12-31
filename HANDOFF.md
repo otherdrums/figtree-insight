@@ -169,10 +169,18 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    Patch pipeline: checkout → scp patch_cvec/patch_logprob_task/
    patch_perslot_cvec → run in that order → **scp server-insight.h AFTER the
    checkout** → build. NOTE the per-seq mask design lives in PROTOCOL.md v4.
-   **CURRENT SERVER CONFIG (user's agents, science paused):** 512K ctx,
-   PARALLEL=2, NCMOE=24, MTP off, FA on, KV q8_0/q5_0, `-b 2048 -ub 1024`.
-   Science note: numerics ≠ our 66.7% baseline (NCMOE 12/MTP-off era) →
-   re-run the 5-seed baseline before resuming experiments.
+   **CURRENT SERVER CONFIG (user's agents, science resumed 2026-12-31):**
+   512K ctx, PARALLEL=2, NCMOE=24, MTP off, FA on, KV q8_0/q5_0,
+   `-b 2048 -ub 1024`. **NEW AUTHORITATIVE BASELINE 76.0%** (73.3/66.7/80/86.7/
+   73.3; supersedes 74.7% draft w/ 1 server_error and the 66.7% ncmoe12-era
+   baseline). **NOISE FLOOR MEASURED**: same seed re-run flips 4/14 borderline
+   tasks (this config is NOT bitwise-stable run-to-run; ncmoe12 era was
+   [0,0,0,0,0]). Suspect CPU-MoE numerics (24 layers off-GPU) + -b/-ub.
+   Consequence: per-task deltas must beat a multi-task flip floor; use the
+   stable ncmoe12/256K config in science windows for fine claims. Client
+   resilience: bench runner now retries 5xx/timeout/conn (600s timeout,
+   --gap arg); server_error can never enter a record without a repair
+   (events splice + scripts/reaggregate.py).
 
 1. **Per-layer ownership in joint chains** (`--layer-owns id:layer,...`) —
    **CLOSED (2026-12-31, verdict in notebook `sprint1-verdict`).**
@@ -207,13 +215,15 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    teacher-context-style.jsonl, logprobs −19..−62; phase 2 SPSA on worst-10%
    of (student−teacher) gaps, bare prompt) + 4/4 offline tests
    (`tests/test_distill.py`); `Task.context` field + `run_task(system_extra=)`
-   keep train/eval prompts aligned (context in system, verbatim). IN FLIGHT
-   on the NCMOE=24/512K config: re-baseline (75 gens) + bare-vs-context
-   5-seed arms (60 gens, `scripts/arms_context.py`), teacher re-collection
-   queued (`teacher-context-style-ncmoe24.jsonl` — the old archive is
-   numerics-stale). Ready: `scripts/arms4way.py` (bare/context/vector/
-   vector+context acceptance test). Then: distill 2 representative tasks
-   (ctx_hex_sum, ctx_ans_max), then the 4-arm comparison.
+   keep train/eval prompts aligned (context in system, verbatim). RESULTS on
+   the NCMOE=24/512K config: **arms DONE — bare 0/30 vs context 29/30**
+   (only miss ctx_ans_max/730608542; five conventions 5/5 vs 0/5) — the
+   context carries essentially all behavior; teacher re-collected 6/6
+   (`teacher-context-style-ncmoe24.jsonl`). IN FLIGHT: distill
+   ctx_hex_sum SPSA (40 iters, gap-reward on bare prompt, artifact
+   results/runs/distill-ctx_hex_sum.npy) + noise-floor run 3. NEXT:
+   distill ctx_ans_max, then 4-arm per task via `scripts/arms4way.py`
+   (bare/context/vector/vector+context).
 3. **Adapter feasibility probe** (`docs/DESIGN.md` §2): hour-one MoE+quant
    load test on the furnace tree, license source, speed/VRAM, scale-0 gate.
    Kill cheaply if the MoE/IQ3_XXS conversion fails. Policy adopted: base
