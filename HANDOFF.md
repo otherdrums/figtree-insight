@@ -156,6 +156,16 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
 
 ## Next sprint (in order)
 
+0. **B+C in progress (server multi-tenancy)**: v3 = per-sequence steering
+   (masked cvec add, opt-in `steer` flag on completion/chat/logprob, marks on
+   slot start/release; `rudder_server/patch/patch_perslot_cvec.py` +
+   `patch_version: 3`). Client v3 landed (steer sessions, `isolation_gate` in
+   the contract, auto-steer treatments). Build pipeline: checkout → scp the
+   three patch scripts → run patch_cvec → patch_logprob_task →
+   patch_perslot_cvec → **scp server-insight.h AFTER the checkout** → build
+   -j2. Once the binary builds: restart with `--parallel 2` (B), run identity
+   + isolation gates, re-baseline sweep. Only then resume item 1.
+
 1. **Per-layer ownership in joint chains** (`--layer-owns id:layer,...`):
    each member task's gradient only updates the slices of the layers it owns —
    the fix for the hard11 dilution (M1/M2: hard09 dominates the shared
