@@ -113,3 +113,26 @@ the design; implement only when a policy-gated task set appears.
   whether per-slot adapter/projector selection belongs in v3 or v4
   (single-tenant apply/run/clear suffices until concurrent serving is real).
 - Adapter sourcing: find-or-train story unresolved (see make-or-break above).
+
+## Coexistence + isolation (learned 2026-12-30, being fixed in v3)
+
+Measured on the live box: llama-server here is the single-context design
+(ctx_tgt + unified KV; all slots decode as sequences in ONE batch), and
+`llama_set_adapter_cvec` attaches the vector to that shared context — the
+v2 apply/clear is **process-global**, not per-request. Concurrent steering
+while other tenants decode contaminates their batches (small windows, real
+effect). Two consequences:
+- **Rule:** never overlap steering with other tenants until v3 ships.
+- **v3 design (in progress):** per-sequence masking on the cvec add —
+  `cur += mask ⊗ v` built inside `build_cvec` from the ubatch's per-token
+  seq ids, where the server marks only sequences launched from requests
+  carrying an opt-in `steer` flag (completion AND logprob tasks). A
+  `steered-set` on the llama_context + a pointer in llm_graph_params.
+  Unmarked tenants are untouched by construction. Gate: zero vector + no
+  marks == bit-identical baseline (existing identity gate, per-slot).
+  Patch: `rudder_server/patch/patch_perslot_cvec.py` (in progress);
+  protocol bump `patch_version: 3`.
+- **VRAM ceiling (also learned):** 3 × 256K slots overprovision 17.2 GB at
+  this quant; co-resident giant sequences cause "failed attention ubatches"
+  spirals reported as a phony "context exceeded". Server relaunch (B)
+  goes to `--parallel 2`; stress-test 2×150K before handover.
