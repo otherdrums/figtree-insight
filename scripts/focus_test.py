@@ -57,6 +57,12 @@ def main() -> None:
     ap.add_argument("--seed-base", type=int, default=900000)
     ap.add_argument("--skip-focused", action="store_true", help="only run the noise floor")
     ap.add_argument(
+        "--skip-noise",
+        action="store_true",
+        help="skip the same-seed stock re-run (noise floor); use when a noise floor "
+        "for this binary/config already exists in the run dir",
+    )
+    ap.add_argument(
         "--stock-dir",
         required=True,
         help="stock 5-seed sweep dir matched to the CURRENT server config (diffs compare against it)",
@@ -84,23 +90,26 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     # 1) noise floor: same-seed stock re-run, all tasks
-    print("== noise floor: same-seed stock re-run ==", flush=True)
-    tasks_all = load_tasks(args.tasks)
-    stock_orig = json.loads((Path(args.stock_dir) / "aggregate.json").read_text())
-    noise_rec = {"seeds": [], "rerun_passes": [], "orig_passes": [], "diffs": []}
-    for seed in STOCK_SEEDS:
-        passes = sum(1 for t in tasks_all if run_one(t, args.endpoint, args.model, seed))
-        orig = round(stock_orig["per_seed_pass_rate"][str(seed)] * len(tasks_all) / 100)
-        noise_rec["seeds"].append(seed)
-        noise_rec["rerun_passes"].append(passes)
-        noise_rec["orig_passes"].append(orig)
-        noise_rec["diffs"].append(passes - orig)
-        print(
-            f"  seed {seed}: rerun {passes}/{len(tasks_all)} (orig {orig}) d={passes - orig:+d}",
-            flush=True,
-        )
-    (out / "noise_floor.json").write_text(json.dumps(noise_rec, indent=2) + "\n")
-    print(f"  noise floor: {noise_rec['diffs']}", flush=True)
+    if args.skip_noise:
+        print("== noise floor skipped (--skip-noise) ==", flush=True)
+    else:
+        print("== noise floor: same-seed stock re-run ==", flush=True)
+        tasks_all = load_tasks(args.tasks)
+        stock_orig = json.loads((Path(args.stock_dir) / "aggregate.json").read_text())
+        noise_rec = {"seeds": [], "rerun_passes": [], "orig_passes": [], "diffs": []}
+        for seed in STOCK_SEEDS:
+            passes = sum(1 for t in tasks_all if run_one(t, args.endpoint, args.model, seed))
+            orig = round(stock_orig["per_seed_pass_rate"][str(seed)] * len(tasks_all) / 100)
+            noise_rec["seeds"].append(seed)
+            noise_rec["rerun_passes"].append(passes)
+            noise_rec["orig_passes"].append(orig)
+            noise_rec["diffs"].append(passes - orig)
+            print(
+                f"  seed {seed}: rerun {passes}/{len(tasks_all)} (orig {orig}) d={passes - orig:+d}",
+                flush=True,
+            )
+        (out / "noise_floor.json").write_text(json.dumps(noise_rec, indent=2) + "\n")
+        print(f"  noise floor: {noise_rec['diffs']}", flush=True)
 
     if args.skip_focused:
         print("== skipping focused test (--skip-focused) ==", flush=True)
