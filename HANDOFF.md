@@ -157,8 +157,13 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
 1. **Per-layer ownership in joint chains** (`--layer-owns id:layer,...`):
    each member task's gradient only updates the slices of the layers it owns —
    the fix for the hard11 dilution (M1/M2: hard09 dominates the shared
-   gradient). Being implemented; verify on the hard09+hard11 sweep protocol
-   (hard11 1/5→5/5 with hard09 ≥4/5 = success).
+   gradient). Implemented (`7a92295`) with 7/7 offline tests. **Live
+   verification IN FLIGHT**: training `joint-chain-owned` (hard09 owns 24,
+   hard11 owns 36, uniform weights, lr 1.0 — per-slice step == solo-run step,
+   gold-only worst, 200 iters, rank 32). Success = sweep protocol hard11
+   1/5→5/5 with hard09 ≥4/5, zero holdout damage; plus paired focus both
+   tasks. If the rank-32 basis projection leaks the ownership (documented
+   approximation), retry rank 0 (full-dim).
 2. **Context-conditional predictor** — the 2026 steering literature (SVF,
    FineSteer) says static vectors misalign out of context; `rudder/learners/jepa.py`
    is the scaffold. Dense-reward it and train on the Quadro. Per the JEPA
