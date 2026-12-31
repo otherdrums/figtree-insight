@@ -239,7 +239,7 @@ patch(
         # happens from the slot-processing thread: task start + release)
         (
             "        // initialize slots\n        for (int i = 0; i < params_base.n_parallel; i++) {\n            slots.emplace_back();\n        }",
-            "        // initialize slots\n        for (int i = 0; i < params_base.n_parallel; i++) {\n            slots.emplace_back();\n        }\n\n        // figtree: per-seq steering callback (marks live on the shared ctx)\n        for (auto & slot : slots) {\n            slot.steer_seq = [this, ctx_ptr = this->ctx_server.ctx_tgt](llama_seq_id seq_id, bool on) {\n                llama_set_adapter_cvec_steer_seq(ctx_ptr, seq_id, on);\n            };\n        }",
+            "        // initialize slots\n        for (int i = 0; i < params_base.n_parallel; i++) {\n            slots.emplace_back();\n        }\n\n        // figtree: per-seq steering callback (marks live on the shared ctx)\n        for (auto & slot : slots) {\n            slot.steer_seq = [this, ctx_ptr = this->ctx_tgt](llama_seq_id seq_id, bool on) {\n                llama_set_adapter_cvec_steer_seq(ctx_ptr, seq_id, on);\n            };\n        }",
         ),
         # task start: mark the slot's sequence when the task opted in
         (
@@ -256,11 +256,11 @@ patch(
             "                task.logprob_n_prefix = (int32_t) task.tokens.size();",
             '                task.logprob_n_prefix = (int32_t) task.tokens.size();\n                task.steer = body.value("steer", false); // figtree',
         ),
-        # /insights/clear: also drop all marks (belt and braces)
-        (
-            '        llama_set_adapter_cvec(this->ctx_server.ctx_tgt, nullptr, 0, 0, 0, 0);\n        res->ok(json{{"ok", true}});\n        return res;\n    };\n\n    this->post_insight_logprob',
-            '        llama_set_adapter_cvec(this->ctx_server.ctx_tgt, nullptr, 0, 0, 0, 0);\n        for (auto & slot : this->slots) {\n            if (slot.steer_seq) {\n                slot.steer_seq(slot.id, false);\n            }\n        }\n        res->ok(json{{"ok", true}});\n        return res;\n    };\n\n    this->post_insight_logprob',
-        ),
+        # marks die at every slot release() (unconditional unmark at the top of
+        # release), and a cleared (zero) vector added to marked rows is an exact
+        # float identity - so /insights/clear needs no extra handling. Stale
+        # marks cannot survive a task boundary, and zero-adds cannot perturb
+        # bit-baseline.
         # capabilities: protocol bump + advertise steer
         (
             '            {"patch_version", 2},\n            {"supports", json::array({"register", "apply", "apply-multi", "clear", "logprob"})},',
