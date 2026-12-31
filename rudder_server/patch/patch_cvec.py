@@ -36,6 +36,7 @@ handlers = """        GGML_ASSERT(dynamic_cast<server_task_result_apply_lora*>(r
         res->ok(json{
             {"ok", true},
             {"patch", "figtree-insight-v1"},
+            {"patch_version", 2},
             {"supports", json::array({"register", "apply", "apply-multi", "clear"})},
             {"n_layer", n_layer},
             {"n_embd", llama_model_n_embd_inp(this->ctx_server.model_tgt)},

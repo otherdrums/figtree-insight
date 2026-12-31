@@ -31,8 +31,25 @@ class InsightServerClient(SteeringBackend):
         r.raise_for_status()
         return r.json()
 
+    SUPPORTED_PATCH_VERSIONS = {2}
+
     def capabilities(self) -> dict[str, Any]:
-        return self._get("/insights/capabilities")
+        caps = self._get("/insights/capabilities")
+        pv = caps.get("patch_version")
+        if pv is None:
+            import warnings
+
+            warnings.warn(
+                "server does not report patch_version (legacy v1 overlay); "
+                "treat as untested against this client",
+                stacklevel=2,
+            )
+        elif pv not in self.SUPPORTED_PATCH_VERSIONS:
+            raise RuntimeError(
+                f"rudder protocol mismatch: server patch_version={pv}, "
+                f"this client supports {sorted(self.SUPPORTED_PATCH_VERSIONS)}"
+            )
+        return caps
 
     def register(
         self,
