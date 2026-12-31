@@ -352,6 +352,12 @@ def main() -> None:
         "ALL layers (default mask = ones). Every listed layer must be in --layers.",
     )
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--timeout",
+        type=int,
+        default=300,
+        help="per-request HTTP timeout (s); raise it when the server is shared with long jobs",
+    )
     ap.add_argument("--norm-cap", type=float, default=8.0)
     ap.add_argument("--tag", default="", help="Technique label for experiment tracking")
     ap.add_argument(
@@ -369,7 +375,7 @@ def main() -> None:
     if log_path:
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    client = InsightServerClient(args.endpoint)
+    client = InsightServerClient(args.endpoint, timeout=args.timeout)
     model = args.model
     caps = client.capabilities()
     dim = caps.get("n_embd", 2048)

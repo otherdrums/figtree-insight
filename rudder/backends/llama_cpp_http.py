@@ -17,19 +17,36 @@ class InsightServerClient(SteeringBackend):
     ation #1 of the SteeringBackend contract; other engines plug in beside it.
     """
 
-    def __init__(self, endpoint: str, timeout: int = 300):
+    def __init__(self, endpoint: str, timeout: int = 300, retries: int = 2):
         self.endpoint = endpoint.rstrip("/")
         self.timeout = timeout
+        self.retries = retries
+
+    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None):
+        """POST/GET with retries on transient server-side delays (e.g. our request
+        queued behind a long prompt processing job on a shared instance)."""
+        import time
+
+        last = None
+        for attempt in range(self.retries + 1):
+            try:
+                if method == "POST":
+                    r = requests.post(f"{self.endpoint}{path}", json=payload, timeout=self.timeout)
+                else:
+                    r = requests.get(f"{self.endpoint}{path}", timeout=self.timeout)
+                r.raise_for_status()
+                return r.json()
+            except (requests.ReadTimeout, requests.ConnectionError) as e:
+                last = e
+                if attempt < self.retries:
+                    time.sleep(10 * (attempt + 1))
+        raise last
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        r = requests.post(f"{self.endpoint}{path}", json=payload, timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+        return self._request("POST", path, payload)
 
     def _get(self, path: str) -> dict[str, Any]:
-        r = requests.get(f"{self.endpoint}{path}", timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+        return self._request("GET", path)
 
     SUPPORTED_PATCH_VERSIONS = {2}
 
