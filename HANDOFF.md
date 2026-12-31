@@ -216,14 +216,20 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    of (student−teacher) gaps, bare prompt) + 4/4 offline tests
    (`tests/test_distill.py`); `Task.context` field + `run_task(system_extra=)`
    keep train/eval prompts aligned (context in system, verbatim). RESULTS on
-   the NCMOE=24/512K config: **arms DONE — bare 0/30 vs context 29/30**
-   (only miss ctx_ans_max/730608542; five conventions 5/5 vs 0/5) — the
+   the NCMOE=24/512K config: **arms — bare 0/30 vs context 29/30** (only
+   miss ctx_ans_max/730608542 that run; five conventions 5/5 vs 0/5) — the
    context carries essentially all behavior; teacher re-collected 6/6
-   (`teacher-context-style-ncmoe24.jsonl`). IN FLIGHT: distill
-   ctx_hex_sum SPSA (40 iters, gap-reward on bare prompt, artifact
-   results/runs/distill-ctx_hex_sum.npy) + noise-floor run 3. NEXT:
-   distill ctx_ans_max, then 4-arm per task via `scripts/arms4way.py`
-   (bare/context/vector/vector+context).
+   (`teacher-context-style-ncmoe24.jsonl`). **CLOSED (2026-12-31) with an
+   honest negative**: distill SPSA trained hex (-4.47→-4.09, norm 0.62) and
+   ans (-3.47→-3.16, norm 0.59) gap-rewards, but the 4-arm acceptance test
+   was 2/2 NEGATIVE — vector-only 0/5 on both tasks (bare 0/5, context 5/5,
+   vector+context 5/5). Verdict: worst-10% logprob-gap shaping is too weak to
+   move output conventions behaviorally at this norm; context-in-system is
+   the only working convention channel (worlds apart from the skill-task
+   SPSA channel, M2 +12pt). Follow-ups if revisited: behavioral
+   (completion-based) reward, layer sweep for the convention site, stronger
+   norms.
+
 3. **Adapter feasibility probe** (`docs/DESIGN.md` §2): hour-one MoE+quant
    load test on the furnace tree, license source, speed/VRAM, scale-0 gate.
    Kill cheaply if the MoE/IQ3_XXS conversion fails. Policy adopted: base
