@@ -166,33 +166,23 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    -j2. Once the binary builds: restart with `--parallel 2` (B), run identity
    + isolation gates, re-baseline sweep. Only then resume item 1.
 
-1. **Per-layer ownership in joint chains** (`--layer-owns id:layer,...`):
-   each member task's gradient only updates the slices of the layers it owns —
-   the fix for the hard11 dilution (M1/M2: hard09 dominates the shared
-   gradient). Implemented (`7a92295`) with 7/7 offline tests. **Verified,
-   first pass**: `joint-chain-owned` (hard09 owns 24, hard11 owns 36,
-   uniform weights lr 1.0, gold-only worst, 200 iters, rank 32) trained;
-   **mean-best froze at iter 16** (norm 0.22) — hard09's slice kept improving
-   (−3.04→~−2.9) while hard11's slice went flat (~−3.25→−3.3): its logprob
-   signal at layer 36 is near zero (solo hard11 at layer 24 reaches −2.7).
-   Two hypotheses: (a) layer misassignment — hard11's signal lives at 24
-   (its solo layer); (b) evaluation coupling — ownership decouples updates
-   but not evaluations (each task's reward is read on the full chain).
-   Focus on this artifact in flight (`focus-joint-owned-{hard09,hard11}`).
-   Next: retrain swapped `hard09→36, hard11→24` with per-task best saves
-   (selection flaw fixed in `c5f2a15`). Success = sweep protocol hard11
-   1/5→5/5 with hard09 ≥4/5, zero holdout damage. If the swap also fails,
-   test evaluation coupling with staged/alternating slice training.
-   **Swap-run verdict (v3 server, 200 iters complete):** per-task bests
-   hard09 −2.84 / hard11 −3.0855 (best-ever joint hard11, still short of
-   solo −2.7); late iters oversteer. HYBRID chain (hard11.slice24 +
-   hard09.slice36, norm 1.02) swept globally: suite 66.7→73.3 (+6.7),
-   hard09 0/5→4/5 (bar MET), hard11 1/5→3/5 (bar 5/5 FAIL; best-ever
-   chain result, M2 was 2/5), holdout hard02 −1 (first collateral since
-   M2). Layer-owns decomposes + recombines with partial strength.
-   **IN FLIGHT:** staged refinement (`--freeze hard09`) — hard11's slice
-   re-trains on the hybrid init while hard09's slice holds; hard09 reward
-   logged = evaluation-coupling measurement.
+1. **Per-layer ownership in joint chains** (`--layer-owns id:layer,...`) —
+   **CLOSED (2026-12-31, verdict in notebook `sprint1-verdict`).**
+   `--layer-owns` is implemented (`7a92295`, 7 tests), `--freeze` staged
+   refinement exists, per-task bests are saved, and the live verification ran
+   end-to-end on the v3 server. **Mechanism verified with partial strength**:
+   the slice-composed hybrid (hard11.slice24 + hard09.slice36, per-task bests)
+   swept hard09 0/5→4/5 and hard11 1/5→**3/5 — the best-ever joint-chain
+   hard11** (M2 was 2/5), at +6.7pt suite with one holdout tick (hard02 −1).
+   **The head-to-head bar FAILED**: no configuration reached hard11 5/5 +
+   hard09 ≥4/5 + zero holdout damage. Staged refinement (logprob-wise −3.09→
+   −3.02) overfit its single-reading candidate and deployed worse; evaluation
+   coupling measured MILD (frozen hard09 held −2.79 during hard11
+   refinement). Hard facts: hard11's solo-5/5 does not transfer into composed
+   chains; M2 balanced remains the suite-first artifact (+12.0pt, zero
+   collateral). Caveat logged: slice-composition breaks the rank-32 subspace
+   (--init projection distorts; use slice-direct composition or rank 0).
+   Ranked by purpose: M2 = suite headroom; owned-hybrid = hard11 focus.
    **First-pass verdict (focus, 12 seeds, base 900000):** owned artifact
    (hard09→24, hard11→36) gave hard09 0/12→1/12 and hard11 **7/12→5/12
    (harm)**; noise floor [0,0,0,0,0] (re-verified zero, measured under
