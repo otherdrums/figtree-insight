@@ -12,7 +12,7 @@ def main() -> None:
     ap.add_argument("--technique", required=True)
     ap.add_argument("--arm", required=True, choices=["stock", "insight", "other"])
     ap.add_argument(
-        "--result", required=True, help="headline metric, e.g. '70.7% mean t1 pass (5 seeds)'"
+        "--result", required=True, help="headline metric, e.g. '70.7%% mean t1 pass (5 seeds)'"
     )
     ap.add_argument("--config", default="")
     ap.add_argument("--rundir", default="", help="e.g. results/runs/baseline-hard15-t1-5seed")
