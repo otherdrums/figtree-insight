@@ -9,7 +9,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from .client import InsightServerClient
+from ..backends.llama_cpp_http import InsightServerClient
 from bench.runner import load_tasks, run_task
 
 

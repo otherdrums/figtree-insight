@@ -14,8 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .client import InsightServerClient
-from .learn import chat_prompt_for, gold_continuation
+from ..backends.llama_cpp_http import InsightServerClient
+from .spsa import chat_prompt_for, gold_continuation
 from bench.runner import load_tasks
 
 

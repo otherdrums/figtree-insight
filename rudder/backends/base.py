@@ -1,0 +1,84 @@
+"""rudder.backends — the engine contract.
+
+An inference engine becomes rudder-compatible by implementing exactly two
+abilities, no more:
+
+  1. STEER — install a residual intervention (one vector, or one jointly-trained
+     chain across several layers) into the live decoder and clear it back to
+     bit-baseline. The identity property (zero == baseline) is a hard gate.
+  2. SCORE — per-token teacher-forced logprob of (prompt, continuation) pairs
+     *under the currently installed steering*, tokenized exactly as the model's
+     real template tokenizes (parse_special etc.).
+
+Everything above this line — learners, stores, graphs, pools, benches — is
+backend-agnostic and only ever calls these two operations.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import Any
+
+import numpy as np
+
+
+class SteeringBackend(ABC):
+    """Minimal steering+scoring contract for a frozen decoder.
+
+    Notes for implementers:
+      - Layer numbering is backend-specific; backends normalize to 1-based
+        "crystal layer" indices in the range [1, n_layer) and advertise
+        `crystal_layer_default` in capabilities().
+      - apply_chain() must be all-or-nothing: one installed intervention, or
+        the previous one replaced — never a half-applied chain.
+      - clear() must restore exact baseline (the identity gate tests this).
+    """
+
+    @abstractmethod
+    def capabilities(self) -> dict[str, Any]:
+        """{n_layer, n_embd, patch_version, supports, crystal_layer_default, ...}"""
+
+    @abstractmethod
+    def apply(self, *, vector: np.ndarray, layer: int) -> dict[str, Any]:
+        """Install a single residual vector at one layer."""
+
+    @abstractmethod
+    def apply_chain(self, flat: np.ndarray, layers: list[int]) -> dict[str, Any]:
+        """Install one joint multi-layer chain (flat concatenation of per-layer slices)."""
+
+    @abstractmethod
+    def clear(self) -> dict[str, Any]:
+        """Uninstall; bit-baseline restored."""
+
+    @abstractmethod
+    def logprob(self, *, pairs: list[dict[str, str]]) -> dict[str, Any]:
+        """Teacher-forced per-token logprobs for [{prompt, continuation}, ...]."""
+
+    # ---- conveniences built on the contract ----
+
+    def score(self, pairs: list[dict[str, str]]) -> dict[str, Any]:
+        """Alias for logprob — the reward channel of the training loop."""
+        return self.logprob(pairs=pairs)
+
+    def identity_gate(
+        self, *, layers: list[int] | None = None, anchor_pairs: list[dict[str, str]] | None = None
+    ) -> bool:
+        """Zero-vector == baseline check: score anchors with zero steering/cleared
+        and require bit-identical results. The gate every backend must pass."""
+        layers = layers or [self.capabilities().get("crystal_layer_default", 24)]
+        anchor_pairs = anchor_pairs or [
+            {"prompt": "The capital of France is", "continuation": " Paris"},
+            {"prompt": "The capital of France is", "continuation": " London"},
+        ]
+        self.clear()
+        base = [round(p["logprob"], 12) for p in self.logprob(pairs=anchor_pairs)["logprobs"]]
+        zero = np.zeros(self.capabilities()["n_embd"], dtype=np.float32)
+        if len(layers) == 1:
+            self.apply(vector=zero, layer=layers[0])
+        else:
+            self.apply_chain(
+                np.zeros(len(layers) * self.capabilities()["n_embd"], dtype=np.float32), layers
+            )
+        steered = [round(p["logprob"], 12) for p in self.logprob(pairs=anchor_pairs)["logprobs"]]
+        self.clear()
+        return base == steered

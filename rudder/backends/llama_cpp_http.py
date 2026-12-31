@@ -6,9 +6,16 @@ from typing import Any
 import numpy as np
 import requests
 
+from .base import SteeringBackend
 
-class InsightServerClient:
-    """Client for the patched llama-server-insights endpoints (control-vector residual injection)."""
+
+class InsightServerClient(SteeringBackend):
+    """llama.cpp reference backend: patched llama-server over HTTP.
+
+    Speaks the versioned rudder protocol (see server/PROTOCOL.md):
+    /insights/{capabilities,register,apply,clear,logprob}. This is implement-
+    ation #1 of the SteeringBackend contract; other engines plug in beside it.
+    """
 
     def __init__(self, endpoint: str, timeout: int = 300):
         self.endpoint = endpoint.rstrip("/")

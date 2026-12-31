@@ -33,8 +33,8 @@ import numpy as np
 
 from bench.report import summarize_results, write_reports
 from bench.runner import load_tasks, run_task
-from insight.client import InsightServerClient
-from insight.graph import GraphSpec, GraphStore, compose
+from rudder.backends.llama_cpp_http import InsightServerClient
+from rudder.core.graph import GraphSpec, GraphStore, compose
 
 SEEDS = [730608542, 710864062, 859516007, 242281076, 988695348]
 
@@ -110,7 +110,7 @@ def train_delta(args, comp_id: str, sum_path: Path, out_path: Path, log_path: Pa
     cmd = [
         sys.executable,
         "-m",
-        "insight.learn",
+        "rudder.learners.spsa",
         "--tasks",
         args.tasks,
         "--train-ids",

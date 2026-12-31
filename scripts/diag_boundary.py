@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 
 from bench.runner import load_tasks, run_task
-from insight.client import InsightServerClient
-from insight.learn import chat_prompt_for
+from rudder.backends.llama_cpp_http import InsightServerClient
+from rudder.learners.spsa import chat_prompt_for
 
 TRAIN = ["hard05_parse_int", "hard09_dedupe_sorted", "hard11_lru2", "hard14_eval_rpn"]
 

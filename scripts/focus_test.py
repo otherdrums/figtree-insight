@@ -17,7 +17,7 @@ import numpy as np
 
 from bench.report import summarize_results
 from bench.runner import load_tasks, run_task
-from insight.client import InsightServerClient
+from rudder.backends.llama_cpp_http import InsightServerClient
 
 STOCK_SEEDS = [730608542, 710864062, 859516007, 242281076, 988695348]
 

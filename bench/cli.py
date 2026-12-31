@@ -17,7 +17,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         tasks = tasks[: args.limit]
     insight_ids = []
     if args.insights:
-        from insight.store import InsightStore
+        from rudder.core.store import InsightStore
 
         store = InsightStore(args.insights)
         # simple v1: pick top utility insights globally (task-specific retrieval later)

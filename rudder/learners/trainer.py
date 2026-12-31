@@ -8,8 +8,8 @@ from typing import Any
 
 import numpy as np
 
-from .client import InsightServerClient
-from .store import InsightStore
+from ..backends.llama_cpp_http import InsightServerClient
+from ..core.store import InsightStore
 
 
 def _set_seed(seed: int) -> None:

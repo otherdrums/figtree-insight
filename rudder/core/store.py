@@ -113,7 +113,7 @@ class InsightStore:
         return conn
 
     def _init_db(self) -> None:
-        schema = (Path(__file__).with_name("schema.sql")).read_text()
+        schema = (Path(__file__).parents[1] / "schemas" / "schema.sql").read_text()
         with self._connect() as conn:
             conn.executescript(schema)
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .client import InsightServerClient
+from ..backends.llama_cpp_http import InsightServerClient
 from bench.runner import load_tasks, run_task
 
 SYSTEM = (

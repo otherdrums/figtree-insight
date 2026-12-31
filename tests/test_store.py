@@ -1,5 +1,5 @@
 import numpy as np
-from insight.store import InsightStore
+from rudder.core.store import InsightStore
 
 
 def test_register_and_utility(tmp_path):

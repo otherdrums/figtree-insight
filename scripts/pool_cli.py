@@ -13,8 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from insight.pool import export_bundle, import_bundle, pool_status, sync_mailbox
-from insight.store import InsightStore
+from rudder.core.pool import export_bundle, import_bundle, pool_status, sync_mailbox
+from rudder.core.store import InsightStore
 
 
 def main() -> None:
