@@ -169,8 +169,91 @@ def load_bad_file(path, bad: dict[str, list[str]], max_per_task=3):
     return bad
 
 
-def evaluate(tasks, client, model, insight, layers, reward_fn, weights=None):
-    """Mean (optionally weighted) reward over tasks; for the sparse fn also returns pass count."""
+def parse_layer_owns(spec, layers):
+    """Parse --layer-owns "task_id:layer,..." into {task_id: [owned layers...]}.
+
+    Used by joint multi-task runs so each member task's SPSA gradient updates
+    only the slices of the layers it claims (tasks not listed own every layer;
+    their mask stays all ones). Raises SystemExit with a clear message on
+    malformed entries or layers that are not part of the trained boundary.
+    """
+    owns: dict[str, list[int]] = {}
+    if not spec:
+        return owns
+    for entry in spec.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        if ":" not in entry:
+            raise SystemExit(
+                f"--layer-owns entry {entry!r}: expected task_id:layer "
+                "(e.g. hard09_dedupe_sorted:24)"
+            )
+        tid, lspec = entry.split(":", 1)
+        tid, lspec = tid.strip(), lspec.strip()
+        if not tid or not lspec:
+            raise SystemExit(f"--layer-owns entry {entry!r}: expected task_id:layer")
+        try:
+            layer = int(lspec)
+        except ValueError:
+            raise SystemExit(f"--layer-owns entry {entry!r}: layer {lspec!r} is not an integer")
+        if layer not in layers:
+            raise SystemExit(
+                f"--layer-owns: layer {layer} (claimed by task {tid!r}) is not in --layers {layers}"
+            )
+        lst = owns.setdefault(tid, [])
+        if layer not in lst:
+            lst.append(layer)
+    return owns
+
+
+def build_layer_masks(owns, tasks, layers, dim, dim_total):
+    """task.id -> flat float32 mask over dim_total (1.0 on the task's owned slices).
+
+    owns: {task_id: [layers...]} from parse_layer_owns; a task absent from owns
+    gets an all-ones mask (backward-compatible default). Flat index i*dim:(i+1)*dim
+    corresponds to layers[i], each slice holding dim (n_embd) floats.
+    """
+    layer_index = {L: i for i, L in enumerate(layers)}
+    masks: dict[str, np.ndarray] = {}
+    for t in tasks:
+        owned = owns.get(t.id)
+        mask = np.ones(dim_total, dtype=np.float32)
+        if owned is not None:
+            mask = np.zeros(dim_total, dtype=np.float32)
+            for L in owned:
+                i = layer_index[L]
+                mask[i * dim : (i + 1) * dim] = 1.0
+        masks[t.id] = mask
+    return masks
+
+
+def aggregate_spsa_grad(d, delta, rps, rms, weights, masks):
+    """Per-task masked SPSA gradient: sum_t w_t * (rp_t - rm_t) / (2*delta) * d * mask_t.
+
+    rps/rms/weights/masks: parallel sequences over the train tasks (per-task
+    plus/minus rewards in train order, NORMALIZED task weights, flat masks
+    shaped like d - for rank>0 pass masks pre-projected through the basis).
+
+    With normalized weights and all-one masks this reduces exactly to the
+    historical aggregate: the weighted-mean finite difference times d. With
+    partial ownership each flat slice then carries only its owners'
+    contributions, so a slice's step is scaled by the summed (normalized)
+    weight of its owners; --lr may need raising by roughly that factor's
+    inverse to match single-task step sizes. No mask-mass rescaling is applied.
+    """
+    grad = np.zeros(d.shape, dtype=np.float32)
+    for rp_t, rm_t, wt, mask in zip(rps, rms, weights, masks):
+        grad += (wt * (rp_t - rm_t) / (2.0 * delta)) * (d * mask)
+    return grad.astype(np.float32)
+
+
+def evaluate_detail(tasks, client, model, insight, layers, reward_fn, weights=None):
+    """Weighted mean reward plus per-task detail, used by the SPSA main loop.
+
+    Returns (mean, per_task_rewards_in_train_order, passed, n); the per-task
+    list feeds the per-task (layer-owned) gradient aggregation.
+    """
     rewards = []
     ws = []
     passed = 0
@@ -181,7 +264,20 @@ def evaluate(tasks, client, model, insight, layers, reward_fn, weights=None):
         if reward_fn is reward_sparse and rw >= 1.0:
             passed += 1
     total = float(sum(ws)) or 1.0
-    return float(np.sum([r * w for r, w in zip(rewards, ws)]) / total), passed, len(tasks)
+    return (
+        float(np.sum([r * w for r, w in zip(rewards, ws)]) / total),
+        rewards,
+        passed,
+        len(tasks),
+    )
+
+
+def evaluate(tasks, client, model, insight, layers, reward_fn, weights=None):
+    """Mean (optionally weighted) reward over tasks; for the sparse fn also returns pass count."""
+    mean, _rewards, passed, n = evaluate_detail(
+        tasks, client, model, insight, layers, reward_fn, weights
+    )
+    return mean, passed, n
 
 
 def main() -> None:
@@ -245,6 +341,16 @@ def main() -> None:
         help="comma list id:weight (e.g. hard11_lru2:3) to balance members of a "
         "joint multi-task objective so one task's gradient doesn't drown the rest",
     )
+    ap.add_argument(
+        "--layer-owns",
+        default=None,
+        help="comma list of task_id:layer entries allocating chain layers to "
+        "member tasks of a JOINT multi-task run, e.g. "
+        "hard09_dedupe_sorted:24,hard11_lru2:36. Each task's SPSA gradient then "
+        "updates only the slices of its owned layers (one entry per task:layer "
+        "pair; repeat a task id to claim several layers); tasks not listed own "
+        "ALL layers (default mask = ones). Every listed layer must be in --layers.",
+    )
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--norm-cap", type=float, default=8.0)
     ap.add_argument("--tag", default="", help="Technique label for experiment tracking")
@@ -275,6 +381,7 @@ def main() -> None:
         layers = [args.layer or caps.get("crystal_layer_default", 24)]
     dim_total = dim * len(layers)
     print(json.dumps({"dim": dim, "layers": layers, "dim_total": dim_total, "caps": caps}))
+    layer_owns = parse_layer_owns(args.layer_owns, layers)
 
     tasks = load_tasks(args.tasks)
     train_ids = {x.strip() for x in args.train_ids.split(",") if x.strip()}
@@ -290,6 +397,14 @@ def main() -> None:
     print(
         f"train={[t.id for t in train]} heldout={[t.id for t in heldout]} weights={task_weights or 'uniform'}"
     )
+    if layer_owns:
+        print(json.dumps({"layer_owns": layer_owns}))
+    # per-task ownership masks over the flat chain vector (all ones unless the
+    # task claims layers via --layer-owns); weights normalized once so that
+    # all-one masks reproduce the historical weighted-mean aggregate exactly
+    masks = build_layer_masks(layer_owns, train, layers, dim, dim_total)
+    w_sum = float(sum(task_weights.get(t.id, 1.0) for t in train)) or 1.0
+    own_weights = [task_weights.get(t.id, 1.0) / w_sum for t in train]
 
     reward_fn = (
         reward_sparse if args.reward == "sparse" else partial(reward_dense, shape=args.reward_shape)
@@ -387,13 +502,25 @@ def main() -> None:
     for it in range(args.iterations):
         d = rng.standard_normal(pert_dim).astype(np.float32)
         d /= np.linalg.norm(d) + 1e-9
-        rp = evaluate(
+        rp, rp_list, _, _ = evaluate_detail(
             train, client, model, make_insight(w + args.delta * d), layers, reward_fn, task_weights
-        )[0]
-        rm = evaluate(
+        )
+        rm, rm_list, _, _ = evaluate_detail(
             train, client, model, make_insight(w - args.delta * d), layers, reward_fn, task_weights
-        )[0]
-        grad = (rp - rm) / (2 * args.delta) * d
+        )
+        # per-task gradient g_t = (rp_t - rm_t) / (2*delta) * d, masked to the
+        # slices of the layers t owns: a task's gradient only moves its own
+        # layers, so the dominant task can no longer drown the others
+        pert_masks = []
+        for t in train:
+            m = masks[t.id]
+            if args.rank:
+                # a rank subspace mixes the layer slices; projecting the
+                # ownership mask through the basis is an approximation of
+                # slice-local updates (exact would be B.T @ (mask * (B @ d)))
+                m = (B.T @ m).astype(np.float32)
+            pert_masks.append(m)
+        grad = aggregate_spsa_grad(d, args.delta, rp_list, rm_list, own_weights, pert_masks)
         w = w + args.lr * grad
         w = w.astype(np.float32)
         n = np.linalg.norm(w)
@@ -407,6 +534,9 @@ def main() -> None:
             "iter": it,
             "r_plus": round(rp, 4),
             "r_minus": round(rm, 4),
+            "r_plus_per_task": {t.id: round(rt, 4) for t, rt in zip(train, rp_list)},
+            "r_minus_per_task": {t.id: round(rt, 4) for t, rt in zip(train, rm_list)},
+            "layer_owns": layer_owns,
             "r_cur": round(r_cur, 4),
             "best": round(best[1], 4),
             "norm": round(float(np.linalg.norm(insight)), 2),
