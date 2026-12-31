@@ -351,6 +351,14 @@ def main() -> None:
         "pair; repeat a task id to claim several layers); tasks not listed own "
         "ALL layers (default mask = ones). Every listed layer must be in --layers.",
     )
+    ap.add_argument(
+        "--freeze",
+        default=None,
+        help="comma list of train task ids whose slices stay FROZEN at their "
+        "--init value (staged refinement: their gradient mask is zeroed but "
+        "they are still evaluated and logged - measures how much the active "
+        "task's updates disturb them)",
+    )
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument(
         "--ckpt-every",
@@ -396,6 +404,7 @@ def main() -> None:
     dim_total = dim * len(layers)
     print(json.dumps({"dim": dim, "layers": layers, "dim_total": dim_total, "caps": caps}))
     layer_owns = parse_layer_owns(args.layer_owns, layers)
+    freeze_ids = {x.strip() for x in (args.freeze or "").split(",") if x.strip()}
 
     tasks = load_tasks(args.tasks)
     train_ids = {x.strip() for x in args.train_ids.split(",") if x.strip()}
@@ -417,6 +426,14 @@ def main() -> None:
     # task claims layers via --layer-owns); weights normalized once so that
     # all-one masks reproduce the historical weighted-mean aggregate exactly
     masks = build_layer_masks(layer_owns, train, layers, dim, dim_total)
+    # --freeze: staged refinement - a frozen task's slice contributes nothing to
+    # the gradient (it stays at its --init value) but is still evaluated and
+    # logged, which measures how much the active task's updates disturb it.
+    if freeze_ids:
+        for t in train:
+            if t.id in freeze_ids:
+                masks[t.id] = np.zeros(dim_total, dtype=np.float32)
+        print(json.dumps({"frozen": sorted(freeze_ids)}))
     w_sum = float(sum(task_weights.get(t.id, 1.0) for t in train)) or 1.0
     own_weights = [task_weights.get(t.id, 1.0) / w_sum for t in train]
 
