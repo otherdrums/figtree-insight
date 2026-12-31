@@ -19,8 +19,8 @@ import requests
 
 
 def build_prompt(n_target_tokens: int) -> str:
-    # ~4 chars/token for prose; slight overshoot is fine
-    n_chars = n_target_tokens * 4
+    # ~4-5 chars/token for prose; slight overshoot is fine
+    n_chars = n_target_tokens * 5
     unit = (
         "The harbor records for the autumn quarter show progressively greater "
         "traffic across the northern piers, with approximately three hundred and "
