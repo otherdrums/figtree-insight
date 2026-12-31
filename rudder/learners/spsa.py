@@ -499,6 +499,11 @@ def main() -> None:
     insight = make_insight(w)
 
     best = (insight.copy(), -float("inf"))
+    # per-task best candidates (only under --layer-owns, where the weighted-mean
+    # best can freeze on an early iterate while a member task keeps improving)
+    best_per_task: dict[str, tuple[np.ndarray, float]] = {}
+    if layer_owns:
+        best_per_task = {t.id: (insight.copy(), -float("inf")) for t in train}
     for it in range(args.iterations):
         d = rng.standard_normal(pert_dim).astype(np.float32)
         d /= np.linalg.norm(d) + 1e-9
@@ -521,6 +526,14 @@ def main() -> None:
                 m = (B.T @ m).astype(np.float32)
             pert_masks.append(m)
         grad = aggregate_spsa_grad(d, args.delta, rp_list, rm_list, own_weights, pert_masks)
+        if layer_owns:
+            # rewards rp/rm were read on the PRE-update w: capture candidates first
+            cand_plus = make_insight(w + args.delta * d)
+            cand_minus = make_insight(w - args.delta * d)
+            for i, t in enumerate(train):
+                for cand, r in ((cand_plus, rp_list[i]), (cand_minus, rm_list[i])):
+                    if r > best_per_task[t.id][1]:
+                        best_per_task[t.id] = (cand.copy(), r)
         w = w + args.lr * grad
         w = w.astype(np.float32)
         n = np.linalg.norm(w)
@@ -541,6 +554,10 @@ def main() -> None:
             "best": round(best[1], 4),
             "norm": round(float(np.linalg.norm(insight)), 2),
             "delta_norm": round(float(np.linalg.norm(make_delta(w))), 4),
+            "slice_norms": [
+                round(float(np.linalg.norm(make_delta(w)[i * dim : (i + 1) * dim])), 4)
+                for i in range(len(layers))
+            ],
             "base_norm": round(float(np.linalg.norm(base_vec)), 4),
             "rank": args.rank,
             "layers": layers,
@@ -567,6 +584,13 @@ def main() -> None:
             }
         )
     )
+    if layer_owns:
+        saved_per = {}
+        for tid, (vec, r) in best_per_task.items():
+            p = args.out.replace(".npy", f"-best-{tid}.npy")
+            np.save(p, vec)
+            saved_per[tid] = {"path": p, "reward": round(float(r), 4)}
+        print(json.dumps({"saved_per_task_best": saved_per}))
 
     if args.checkpoint_pass:
         pr = evaluate(train, client, model, insight, layers, reward_sparse, task_weights)
