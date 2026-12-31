@@ -90,13 +90,17 @@ class SteeringBackend(ABC):
         layer: int | None = None,
         anchor_pairs: list[dict[str, str]] | None = None,
     ) -> bool:
-        """v3 per-sequence isolation gate: with a NONZERO vector applied, an
-        unsteered request must be bit-identical to the cleared baseline and a
-        steered request must differ. Only meaningful when the backend advertises
-        per-sequence steering ("steer" in capabilities().supports)."""
+        """v3 steering-exclusion gate: with a NONZERO vector applied, a steered
+        request must differ from baseline; an unsteered request must BLOCK while
+        the session is active and equal the bit-identical baseline once the
+        session clears. Only meaningful when the backend advertises steering
+        support ("steer" in capabilities().supports)."""
+        import threading
+        import time
+
         caps = self.capabilities()
         if "steer" not in caps.get("supports", []):
-            raise RuntimeError("isolation_gate requires a v3 (per-sequence steering) backend")
+            raise RuntimeError("isolation_gate requires a v3 (steering-supporting) backend")
         layer = layer or caps.get("crystal_layer_default", 24)
         anchor_pairs = anchor_pairs or [
             {"prompt": "The capital of France is", "continuation": " Paris"},
@@ -114,10 +118,25 @@ class SteeringBackend(ABC):
             steered = [
                 round(p["logprob"], 12) for p in self.logprob(pairs=anchor_pairs)["logprobs"]
             ]
-            unsteered = [
-                round(p["logprob"], 12)
-                for p in self.logprob(pairs=anchor_pairs, steer=False)["logprobs"]
-            ]
+            # exclusion proof: an unsteered reader must wait for the session to end
+            started = threading.Event()
+            out: dict[str, list[float]] = {}
+
+            def unsteered_reader():
+                started.set()
+                out["v"] = [
+                    round(p["logprob"], 12)
+                    for p in self.logprob(pairs=anchor_pairs, steer=False)["logprobs"]
+                ]
+
+            t = threading.Thread(target=unsteered_reader, daemon=True)
+            t.start()
+            started.wait(timeout=10)
+            time.sleep(2.0)
+            blocked = "v" not in out
+            self.clear()
+            t.join(timeout=60)
         finally:
             self.clear()
-        return unsteered == base and steered != base
+        final = [round(p["logprob"], 12) for p in self.logprob(pairs=anchor_pairs)["logprobs"]]
+        return steered != base and final == base and blocked and out.get("v") == base
