@@ -40,6 +40,12 @@ def main() -> None:
     ap.add_argument("--layers", default=None, help="comma list for multi-layer chains")
     ap.add_argument("--task-ids", default=None, help="comma list; default = all tasks")
     ap.add_argument("--seeds", default=",".join(map(str, STOCK_SEEDS)))
+    ap.add_argument(
+        "--gap",
+        type=float,
+        default=0.0,
+        help="seconds to sleep between generations (politeness under contention)",
+    )
     args = ap.parse_args()
 
     tasks = load_tasks(args.tasks)
@@ -115,6 +121,10 @@ def main() -> None:
                 print(
                     json.dumps({"arm": arm, "task": t.id, "seed": s, "ok": r.success}), flush=True
                 )
+                if args.gap:
+                    import time
+
+                    time.sleep(args.gap)
             per_arm[arm][t.id] = passes
             print(json.dumps({arm: per_arm[arm]}), flush=True)
 
