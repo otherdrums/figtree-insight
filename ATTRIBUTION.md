@@ -28,15 +28,8 @@ and the docs in the same change.
 
 ## Notes
 
-- **This repo's original code is licensed MITNC-1.0** ("MIT + NO CLAUDE",
-  license text © The Shop, [the-shop/mitnc](https://github.com/the-shop/mitnc)):
-  MIT-style permissions for everyone except Anthropic, PBC, its affiliates,
-  and its crawlers/training/evaluation pipelines (see `LICENSE` Section 2 for
-  the exact exclusion). Rationale: this is self-improvement research, and after
-  Anthropic's December 2026 announcement restricting public LLM-pretraining
-  research while keeping its internal research models uncapped, we do not grant
-  Anthropic any rights to this work. Note: MITNC-1.0 is source-available, not
-  OSI-approved (OSD §5 forbids restrictions targeting specific organizations).
+- **This repo's original code is licensed MIT** (plain, OSI-approved,
+  no field-of-use or party restrictions; see `LICENSE`).
 - mathdb is AGPL-3.0-or-later. This repo contains original code and
   re-expressed patterns; no mathdb source files are copied. If mathdb code is
   imported directly later, that change must state the licensing implications

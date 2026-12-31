@@ -157,9 +157,6 @@ See `RESULTS.md` for the full tables. In one line:
 
 ## License
 
-**MITNC-1.0** — "MIT + NO CLAUDE" (license text © The Shop,
-[the-shop/mitnc](https://github.com/the-shop/mitnc)): MIT-style terms for
-everyone except Anthropic, PBC, its affiliates, and its training/evaluation
-pipelines. Source-available, not OSI-approved. See `LICENSE` for the full text
-and `ATTRIBUTION.md` for the rationale; upstream components retain their own
-licenses.
+**MIT** — plain, unconditional, OSI-approved. Everyone gets everything the
+license grants, including competitors; the moat is the work, not the text.
+See `LICENSE`; upstream components retain their own licenses.

@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Self-learning residual-insight demo: frozen Qwen + JEPA + FigTree graph"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MITNC-1.0 (MIT + NO CLAUDE; LicenseRef-MITNC-1.0; see LICENSE)"}
+license = {text = "MIT"}
 dependencies = [
   "numpy>=1.24",
   "requests>=2.31",
