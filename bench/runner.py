@@ -35,6 +35,7 @@ class Task:
     source: str = ""
     license: str = ""
     split: str = "heldout"
+    context: str = ""  # optional house-style/context block (context-distillation suites)
 
 
 @dataclass
@@ -200,6 +201,7 @@ def run_task(
     max_tokens: int = 1024,
     insight_ids: list[str] | None = None,
     system_hint: str | None = None,
+    system_extra: str = "",
     timeout: int = 300,
     seed: int = 42,
     steer: bool | None = None,
@@ -207,6 +209,8 @@ def run_task(
     system = "You write correct, minimal C programs. Return only the full C source code in a single ```c block. No explanation."
     if system_hint:
         system += "\n\nKnown pitfalls / insights for this task class:\n" + system_hint
+    if system_extra:  # figtree: verbatim system addition (context-distillation arms)
+        system += "\n\n" + system_extra
     messages: list[dict[str, str]] = [
         {"role": "system", "content": system},
         {"role": "user", "content": task.prompt},
