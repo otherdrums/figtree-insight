@@ -156,15 +156,23 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
 
 ## Next sprint (in order)
 
-0. **B+C in progress (server multi-tenancy)**: v3 = per-sequence steering
-   (masked cvec add, opt-in `steer` flag on completion/chat/logprob, marks on
-   slot start/release; `rudder_server/patch/patch_perslot_cvec.py` +
-   `patch_version: 3`). Client v3 landed (steer sessions, `isolation_gate` in
-   the contract, auto-steer treatments). Build pipeline: checkout → scp the
-   three patch scripts → run patch_cvec → patch_logprob_task →
-   patch_perslot_cvec → **scp server-insight.h AFTER the checkout** → build
-   -j2. Once the binary builds: restart with `--parallel 2` (B), run identity
-   + isolation gates, re-baseline sweep. Only then resume item 1.
+0. **B+C SHIPPED (2026-12-31, supersedes the mask design)**: protocol v3 =
+   **steering-window exclusion (gatekeeper)** — `apply` marks a steering
+   session; requests without `"steer": true` wait (20 ms poll) until `clear`;
+   120 s stale auto-release; opt-in on /completion, /v1/chat/completions,
+   /insights/logprob. Zero graph changes (the per-seq mask segfaulted in the
+   graph measurement pass; parked as v4 in PROTOCOL.md). Gates PASS on live
+   box: handshake v3, identity (bit-identical), isolation (exclusion proof:
+   unsteered blocks during a session, == baseline after). Client v3:
+   steer sessions, isolation_gate, auto-steer treatments. Re-baseline at the
+   time was 66.7% EXACT (v3 + parallel 2 changed nothing numerically).
+   Patch pipeline: checkout → scp patch_cvec/patch_logprob_task/
+   patch_perslot_cvec → run in that order → **scp server-insight.h AFTER the
+   checkout** → build. NOTE the per-seq mask design lives in PROTOCOL.md v4.
+   **CURRENT SERVER CONFIG (user's agents, science paused):** 512K ctx,
+   PARALLEL=2, NCMOE=24, MTP off, FA on, KV q8_0/q5_0, `-b 2048 -ub 1024`.
+   Science note: numerics ≠ our 66.7% baseline (NCMOE 12/MTP-off era) →
+   re-run the 5-seed baseline before resuming experiments.
 
 1. **Per-layer ownership in joint chains** (`--layer-owns id:layer,...`) —
    **CLOSED (2026-12-31, verdict in notebook `sprint1-verdict`).**
@@ -190,10 +198,20 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    Ownership with hard11@36 FAILS: its slice signal is ~zero there (flat
    training reward) and mildly hurts. Swapped retrain IN FLIGHT
    (`joint-chain-owned-swap`, hard09→36, hard11→24).
-2. **Context-dependent task suite + context distillation** (agreed order;
-   design in `docs/DESIGN.md` §1): teacher = with-context logprobs vs student
-   = bare prompt + vector, zero server changes; worst-10% shaping; behavioral
-   arms required (KL alone overfits — comp02 gold-only precedent).
+2. **Context-dependent task suite + context distillation** (design in
+   `docs/DESIGN.md` §1) — **IN PROGRESS, pieces shipped**: `data/tasks/
+   context_style.jsonl` (6 behavior-context tasks: hex/ERR/uppercase/
+   precision/ANS/pipe conventions; golds compile -Werror + pass offline);
+   `rudder/learners/distill.py` (phase 1 `--collect-teacher` archives
+   with-context per-token logprobs — DONE live: results/runs/
+   teacher-context-style.jsonl, logprobs −19..−62; phase 2 SPSA on worst-10%
+   of (student−teacher) gaps, bare prompt) + 4/4 offline tests
+   (`tests/test_distill.py`); `Task.context` field + `run_task(system_extra=)`
+   keep train/eval prompts aligned (context in system, verbatim). Bare-vs-
+   context 5-seed arms were RUNNING (bare arm partial: 0/5 across 6 tasks so
+   far = the conventions genuinely don't appear bare — good distillable
+   signal) and were SIGTERM'd for the server incidents; RERUN the arms, then
+   distill 2 representative tasks, then the 4-arm comparison.
 3. **Adapter feasibility probe** (`docs/DESIGN.md` §2): hour-one MoE+quant
    load test on the furnace tree, license source, speed/VRAM, scale-0 gate.
    Kill cheaply if the MoE/IQ3_XXS conversion fails. Policy adopted: base
