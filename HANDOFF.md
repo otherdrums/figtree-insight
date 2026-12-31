@@ -173,6 +173,13 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    (selection flaw fixed in `c5f2a15`). Success = sweep protocol hard11
    1/5→5/5 with hard09 ≥4/5, zero holdout damage. If the swap also fails,
    test evaluation coupling with staged/alternating slice training.
+   **First-pass verdict (focus, 12 seeds, base 900000):** owned artifact
+   (hard09→24, hard11→36) gave hard09 0/12→1/12 and hard11 **7/12→5/12
+   (harm)**; noise floor [0,0,0,0,0] (re-verified zero, measured under
+   concurrent 2nd-slot agentic load — numerics unaffected by contention).
+   Ownership with hard11@36 FAILS: its slice signal is ~zero there (flat
+   training reward) and mildly hurts. Swapped retrain IN FLIGHT
+   (`joint-chain-owned-swap`, hard09→36, hard11→24).
 2. **Context-dependent task suite + context distillation** (agreed order;
    design in `docs/DESIGN.md` §1): teacher = with-context logprobs vs student
    = bare prompt + vector, zero server changes; worst-10% shaping; behavioral
