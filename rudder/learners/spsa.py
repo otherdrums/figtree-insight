@@ -300,7 +300,7 @@ def main() -> None:
         "--reward-shape",
         choices=["mean", "worst", "min"],
         default="mean",
-        help="dense-reward shaping (worst = mean of worst 10% of tokens)",
+        help="dense-reward shaping (worst = mean of worst 10%% of tokens)",
     )
     ap.add_argument(
         "--bad-dir",
