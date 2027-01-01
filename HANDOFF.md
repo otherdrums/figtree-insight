@@ -256,9 +256,16 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    is the scaffold. Dense-reward it and train on the Quadro. Per the JEPA
    discussion: distract the target — predict SPSA-found (task → boundary)
    embedding pairs, not the utility scalar.
-6. **hard05 / hard14 on hard15**: re-try with the contrastive recipe that
-   worked on comp02 (200 iters, worst-shape, `--bad-dir` = own baseline
-   events), possibly single-layer.
+6. **hard05 / hard14 on hard15** — **DONE (2027-01-01): NEGATIVE x2, closing
+   rule set.** comp02's contrast recipe (own-fail contrast, 200 iters, rs32,
+   lr3) replayed on the current config: hard05 contrast −2.0→−1.0, hard14
+   −2.1→−1.7 — then 12 fresh paired seeds: **0/12 = 0/12 on BOTH tasks.**
+   The comp02 crossing was a COMPOSITE effect (synergy of known skills), not
+   a cliff-climbing effect. These two individual-skill cliffs have now
+   resisted every family (M2 suite, owned chains, hybrids, contrast) across
+   3 server eras — no further SPSA variants. Next lever class if revisited:
+   task-specific LoRA adapters (adapter path now validated) or
+   instruction-space interventions.
 7. **Reputation/hygiene**: separate-`rudder-server` repo at the first stable
    protocol tag (parked; PROTOCOL.md v3 sketches per-slot steering, insight
    admission lists, conditional artifacts).
