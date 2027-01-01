@@ -35,10 +35,11 @@ def lora_list(endpoint: str) -> list:
     return requests.get(endpoint.rstrip("/") + "/lora-adapters", timeout=30).json()
 
 
-def lora_set(endpoint: str, adapter: str, scale: float) -> dict:
+def lora_set(endpoint: str, adapter_id: int, scale: float) -> dict:
+    # fork schema: body is an ARRAY of {"id": <lora index>, "scale": <float>}
     r = requests.post(
         endpoint.rstrip("/") + "/lora-adapters",
-        json={"path": adapter, "scale": scale},
+        json=[{"id": adapter_id, "scale": scale}],
         timeout=60,
     )
     raw = r.text[:400]
@@ -67,7 +68,7 @@ def completions_wall(endpoint: str, n_predict: int, seed: int) -> float:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--endpoint", required=True)
-    ap.add_argument("--adapter", required=True, help="adapter path/base as POSTed")
+    ap.add_argument("--adapter-id", type=int, default=0, help="index into the server's --lora list")
     ap.add_argument("--n-predict", type=int, default=64)
     args = ap.parse_args()
 
@@ -83,7 +84,7 @@ def main() -> None:
         out["baseline_logprobs"] = b0
 
         # 2) scale-0 gate
-        out["set_scale_0"] = lora_set(args.endpoint, args.adapter, 0.0)
+        out["set_scale_0"] = lora_set(args.endpoint, args.adapter_id, 0.0)
         b1 = [
             round(p["logprob"], 12) for p in client.logprob(pairs=ANCHOR, steer=False)["logprobs"]
         ]
@@ -91,7 +92,7 @@ def main() -> None:
         out["identity_gate"] = b0 == b1
 
         # 3) nonzero scale must differ
-        out["set_scale_half"] = lora_set(args.endpoint, args.adapter, 0.5)
+        out["set_scale_half"] = lora_set(args.endpoint, args.adapter_id, 0.5)
         b2 = [
             round(p["logprob"], 12) for p in client.logprob(pairs=ANCHOR, steer=False)["logprobs"]
         ]
@@ -99,9 +100,9 @@ def main() -> None:
         out["nonzero_scale_differs"] = b2 != b0
 
         # 4) throughput cost
-        lora_set(args.endpoint, args.adapter, 0.0)
+        lora_set(args.endpoint, args.adapter_id, 0.0)
         out["wall_scale0"] = round(completions_wall(args.endpoint, args.n_predict, 7), 2)
-        lora_set(args.endpoint, args.adapter, 0.5)
+        lora_set(args.endpoint, args.adapter_id, 0.5)
         out["wall_scale_half"] = round(completions_wall(args.endpoint, args.n_predict, 7), 2)
         out["slowdown_x"] = round(out["wall_scale_half"] / max(out["wall_scale0"], 1e-6), 2)
 
