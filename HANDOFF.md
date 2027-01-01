@@ -251,11 +251,15 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    small models, and the surrogate (`rudder/learners/collect.py`+
    `surrogate.py`, then point SPSA gradient estimates at it, recalibrate
    every K iters).
-5. **Context-conditional predictor** — the 2026 steering literature (SVF,
-   FineSteer) says static vectors misalign out of context; `rudder/learners/jepa.py`
-   is the scaffold. Dense-reward it and train on the Quadro. Per the JEPA
-   discussion: distract the target — predict SPSA-found (task → boundary)
-   embedding pairs, not the utility scalar.
+5. **Context-conditional predictor** (SVF/FineSteer: static vectors misalign
+   out of context; `rudder/learners/jepa.py` is the scaffold; pairs mode
+   CUDA-validated on the Quadro). **STATUS (2027-01-01): data-starved on the
+   current config.** Harvest round 1 rejected both candidates: hard11 vector
+   1/5 vs bare 3/5 (harmful), hard12 4/5 = 4/5 (failure relocated, not
+   removed - noise-floor borderline). The only non-cliff headroom tasks on
+   ncmoe24 live inside the flip zone, so no working pairs exist to learn
+   from. Resumes when a stable-config science window (ncmoe12/256K) yields
+   hard09-class crossings, or the task pool grows.
 6. **hard05 / hard14 on hard15** — **DONE (2027-01-01): NEGATIVE x2, closing
    rule set.** comp02's contrast recipe (own-fail contrast, 200 iters, rs32,
    lr3) replayed on the current config: hard05 contrast −2.0→−1.0, hard14
