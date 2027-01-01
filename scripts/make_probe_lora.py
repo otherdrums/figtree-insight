@@ -24,7 +24,7 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument(
         "--targets",
-        default="blk.3.attn_q.weight,blk.5.ffn_up_shexp.weight,blk.5.ffn_gate_inp.weight",
+        default="blk.5.ffn_gate_inp.weight,blk.5.ffn_up_shexp.weight,blk.5.ffn_down_shexp.weight",
         help="comma-separated base tensor names",
     )
     args = ap.parse_args()
@@ -57,9 +57,10 @@ def main() -> None:
             continue
         out_, in_ = shape
         rank = 2
-        # FORK convention (llama-adapter.cpp validation): lora_a ne[0]==out, lora_b ne[1]==in
-        a = (rng.standard_normal((out_, rank)) * 1e-3).astype(np.float32)
-        b = (rng.standard_normal((rank, in_)) * 1e-3).astype(np.float32)
+        # GGUF stores dims reversed vs numpy; C++ sees ne[0]=in, so
+        # a=(rank,in) gives a.ne[0]=in==base.ne[0], b=(out,rank) gives b.ne[1]=out
+        a = (rng.standard_normal((rank, in_)) * 1e-3).astype(np.float32)
+        b = (rng.standard_normal((out_, rank)) * 1e-3).astype(np.float32)
         writer.add_tensor(name + ".lora_a", a)
         writer.add_tensor(name + ".lora_b", b)
         info.append({"name": name, "shape": list(shape), "rank": rank})
