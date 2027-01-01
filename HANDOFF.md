@@ -230,10 +230,17 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    (completion-based) reward, layer sweep for the convention site, stronger
    norms.
 
-3. **Adapter feasibility probe** (`docs/DESIGN.md` §2): hour-one MoE+quant
-   load test on the furnace tree, license source, speed/VRAM, scale-0 gate.
-   Kill cheaply if the MoE/IQ3_XXS conversion fails. Policy adopted: base
-   frozen, overlay artifacts allowed (wording updated repo-wide).
+3. **Adapter feasibility probe** (`docs/DESIGN.md` §2) — **DONE (2026-12-31),
+   VERDICT: PATH WORKS, gate passed.** Hour-one probe: hand-crafted rank-2
+   adapter (scripts/make_probe_lora.py + adapter_probe.py) on the live box;
+   scale-0 identity gate TRUE (bit-identical to no-lora server, reversible),
+   nonzero scales act, ~0.97x speed at rank 2. **Fork quirks recorded**: lora
+   auto-applied at scale 1.0 on load; POST /lora-adapters = [{id, scale}];
+   target families: gate_inp valid, shexp/down + packed prism attn reject
+   shape validation, 3D routed experts not LoRA-addressable. No licensed
+   community adapter exists for this base -> adapters must be authored or
+   trained (small-model HF track); the full adapter pool + per-task routing
+   (DESIGN §2) is still future work, but the make-or-break gate passed.
 4. **Second backend** (proves the SteeringBackend split) — **SHIPPED
    (2026-12-31)**: `rudder/backends/hf.py` (HFLocalBackend, implementation
    #2 of the contract; torch 2.16 + transformers 5.27, local CPU) + 10/10

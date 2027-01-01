@@ -105,7 +105,13 @@ the design; implement only when a policy-gated task set appears.
    2/2 negative (vector-only 0/5). Logprob-gap shaping does not behaviorally
    recover output conventions; context-in-system is the only working channel.
 3. Adapter feasibility probe — hour-one MoE/quant test, license source,
-   speed/VRAM, scale-0 gate. Kill cheaply if it fails.
+   speed/VRAM, scale-0 gate. Kill cheaply if it fails. **Done 2026-12-31:
+   verdict PASS.** Scale-0 identity gate passed (bit-identical, reversible),
+   nonzero scales act, ~0.97x at rank 2. Target-family quirks recorded in
+   HANDOFF + notebook (gate_inp valid; shexp/down/prism-attn reject; 3D
+   experts out of scope). No community adapters exist — authored/trained
+   only. Adapter pool + routing = future work, but the make-or-break gate
+   passed (it stays on the roadmap rather than being killed).
 4. ~~HF/transformers backend~~ **SHIPPED** (2026-12-31): `rudder/backends/hf.py`
    (HFLocalBackend, implementation #2 of the contract; 9/9 offline tests) —
    pulled ahead of the adapter probe because the probe needs the furnace tree
