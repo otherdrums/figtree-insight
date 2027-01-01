@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Adapter-feasibility probe gate sequence (docs/DESIGN.md section 2).
-
 Requires the server to have been started with --lora <trivial adapter>.
 Checks, in order:
   1. scale-0 identity gate: logprobs with the adapter applied at scale 0
@@ -16,7 +15,11 @@ Usage:
 
 import argparse
 import json
+import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import requests
 

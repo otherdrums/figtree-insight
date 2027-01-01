@@ -41,6 +41,7 @@ def main() -> None:
     rng = np.random.default_rng(20261231)
 
     writer = gguf.GGUFWriter(args.out, arch=arch if arch else "qwen4exp")
+    writer.add_string("general.type", "adapter")
     writer.add_string("adapter.type", "lora")
     writer.add_float32("adapter.lora.alpha", 16.0)
 
