@@ -77,21 +77,30 @@ def main() -> None:
     try:
         out["lora_list_before"] = lora_list(args.endpoint)
 
-        # 1) baseline (loaded-but-not-applied is the no-lora state)
+        # IMPORTANT: the fork auto-applies loaded adapters at scale 1.0; zero
+        # first so the baseline measurement is the true baseline.
+        out["set_scale_0_initial"] = lora_set(args.endpoint, args.adapter_id, 0.0)
         b0 = [
             round(p["logprob"], 12) for p in client.logprob(pairs=ANCHOR, steer=False)["logprobs"]
         ]
         out["baseline_logprobs"] = b0
 
-        # 2) scale-0 gate
-        out["set_scale_0"] = lora_set(args.endpoint, args.adapter_id, 0.0)
+        # scale 1.0 (the boot-default application) must differ from baseline
+        out["set_scale_1"] = lora_set(args.endpoint, args.adapter_id, 1.0)
         b1 = [
             round(p["logprob"], 12) for p in client.logprob(pairs=ANCHOR, steer=False)["logprobs"]
         ]
-        out["scale0_logprobs"] = b1
-        out["identity_gate"] = b0 == b1
+        out["scale1_logprobs"] = b1
+        out["scale1_differs"] = b1 != b0
 
-        # 3) nonzero scale must differ
+        # reversibility: back to scale 0 == original baseline (bit-identical)
+        out["set_scale_0_again"] = lora_set(args.endpoint, args.adapter_id, 0.0)
+        b0b = [
+            round(p["logprob"], 12) for p in client.logprob(pairs=ANCHOR, steer=False)["logprobs"]
+        ]
+        out["identity_gate"] = b0 == b0b
+
+        # midway scale must differ
         out["set_scale_half"] = lora_set(args.endpoint, args.adapter_id, 0.5)
         b2 = [
             round(p["logprob"], 12) for p in client.logprob(pairs=ANCHOR, steer=False)["logprobs"]
