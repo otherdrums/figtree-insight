@@ -24,7 +24,7 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument(
         "--targets",
-        default="blk.5.ffn_gate_inp.weight,blk.5.ffn_up_shexp.weight,blk.5.ffn_down_shexp.weight",
+        default="blk.5.ffn_gate_inp.weight,blk.5.ffn_up_shexp.weight",
         help="comma-separated base tensor names",
     )
     args = ap.parse_args()
