@@ -24,7 +24,7 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument(
         "--targets",
-        default="blk.3.attn_q.weight,blk.5.ffn_gate_exps.weight,blk.7.ffn_down_exps.weight",
+        default="blk.3.attn_q.weight,blk.5.ffn_up_shexp.weight,blk.5.ffn_gate_inp.weight",
         help="comma-separated base tensor names",
     )
     args = ap.parse_args()
@@ -51,7 +51,9 @@ def main() -> None:
             print(f"WARN: {name} not in model, skipping")
             continue
         shape = tuple(base.data.shape)  # (out, in) for weights
-        assert len(shape) == 2, f"{name}: expected 2D weight, got {shape}"
+        if len(shape) != 2:
+            print(f"NOTE: {name}: 3D expert tensor {shape} - LoRA-unsupported shape, skipping")
+            continue
         out_, in_ = shape
         rank = 2
         a = (rng.standard_normal((rank, in_)) * 1e-3).astype(np.float32)
