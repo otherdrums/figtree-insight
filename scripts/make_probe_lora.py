@@ -57,8 +57,9 @@ def main() -> None:
             continue
         out_, in_ = shape
         rank = 2
-        a = (rng.standard_normal((rank, in_)) * 1e-3).astype(np.float32)
-        b = (rng.standard_normal((out_, rank)) * 1e-3).astype(np.float32)
+        # FORK convention (llama-adapter.cpp validation): lora_a ne[0]==out, lora_b ne[1]==in
+        a = (rng.standard_normal((out_, rank)) * 1e-3).astype(np.float32)
+        b = (rng.standard_normal((rank, in_)) * 1e-3).astype(np.float32)
         writer.add_tensor(name + ".lora_a", a)
         writer.add_tensor(name + ".lora_b", b)
         info.append({"name": name, "shape": list(shape), "rank": rank})
