@@ -33,8 +33,8 @@ SEEDS = [730608542, 710864062, 859516007, 242281076, 988695348]
 
 SPREADS = {
     "l24": [24],
-    "l_all": list(range(1, 41)),
-    "l_even": list(range(2, 41, 2)),
+    "l_all": list(range(1, 40)),  # server validates [1, n_layer): 1..39
+    "l_even": list(range(2, 40, 2)),  # 19 layers
     "l_early": list(range(1, 11)),
     "l_anchors": [12, 24, 36],
 }
@@ -66,8 +66,8 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     for arm_name, layers in SPREADS.items():
-        # scale layers to actual model if it reports fewer
-        layers = [l for l in layers if 1 <= l <= n_layer]
+        # server contract: layers must be in [1, n_layer)
+        layers = [l for l in layers if 1 <= l < n_layer]
         flat = rng.standard_normal(dim * len(layers)).astype(np.float32)
         flat /= np.linalg.norm(flat) + 1e-9
         flat *= args.per_slice_norm * np.sqrt(len(layers))
