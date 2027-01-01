@@ -19,6 +19,7 @@ same session (noise-floor paired).
 
 import argparse
 import json
+import time
 import sys
 from pathlib import Path
 
@@ -89,16 +90,20 @@ def main() -> None:
         ]
 
         per_task: dict[str, dict] = {}
+        per_task_details: dict[str, dict] = {}
         for tid in task_ids:
             if tid not in tasks:
                 continue
             t = tasks[tid]
             passes = {}
+            details: dict = {}
             for arm_apply, label in ((False, "base"), (True, "vector")):
                 n_ok = 0
+                per_seed = []
                 for s in SEEDS:
                     if arm_apply:
                         client.apply_chain(flat, layers)
+                    t0 = time.time()
                     try:
                         r = run_task(
                             t,
@@ -113,9 +118,19 @@ def main() -> None:
                     finally:
                         if arm_apply:
                             client.clear()
+                    per_seed.append(
+                        {
+                            "seed": s,
+                            "ok": r.success,
+                            "failure": r.failure_mode,
+                            "wall_s": round(time.time() - t0, 1),
+                        }
+                    )
                     n_ok += int(r.success)
                 passes[label] = n_ok
+                details[label] = per_seed
             per_task[tid] = passes
+            per_task_details[tid] = dict(details)
             print(
                 json.dumps({"arm": arm_name, "task": tid, "layers": layers, **passes}),
                 flush=True,
@@ -124,6 +139,7 @@ def main() -> None:
             "layers": layers,
             "zero_identity": zero_ok,
             "per_task": per_task,
+            "details": per_task_details,
         }
         (out / "spread_probe.json").write_text(json.dumps(results, indent=2) + "\n")
 
