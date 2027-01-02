@@ -279,26 +279,28 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    stock at the benchmark level (should be bit-identical by construction;
    zero-cvec == baseline already shown).
 9. **ALL-LAYER STEERING with per-layer thresholds (current direction,
-   2027-01-01, user-set)**: spread residual across all 39 steerable layers
-   ([1, n_layer) — contract fact, layer 40 excluded), with per-layer norms
-   tuned to MEASURED thresholds; channels = instructions AND facts.
-   Methodology + tooling: `scripts/layer_sensitivity.py` (per-layer fixed dir
-   x norm grid x channel; threshold = first norm crossing 0.2-nat anchor
-   delta) + `scripts/build_all_layer_schedule.py` (emits per-channel .npy).
-   (a) DONE — Qwen4 39L map (`results/runs/layer-sensitivity-qwen4_summary.json`):
-   Fact 18/39 layers cross (hot early 1-7,9,10; mid 11-13,16,17,20-22,31; deep
-   23-30,32-39 mostly inert, max_delta<0.06 @norm2). Instruction 33/39 cross
-   (very hot 1-8 max_delta 5-15; broad to 22; thins deep but 25-27,29-34,36,38
-   cross @1.0-2.0; only 23,24,28,35,37,39 inert). Early layers hyper-sensitive
-   to BOTH; instruction footprint much wider than fact.
-   (b) RUNNING (clean, exclusive GPU): spread probe rerun
-   (`scripts/spread_probe.py`, per-seed failure_mode+wall; prior contaminated
-   run discarded). 
-   (c) SCHEDULES BUILT: `results/runs/all-layer-schedules/` scale 1.0
-   (fact total_norm 5.71 over 18 layers; instruction 5.85 over 33) + half-scale.
-   NEXT: after probe lands, evaluate calibrated all-layer vectors on
-   instruction-class (context_style 6 tasks) and fact/general targets (hard15
-   borderline) at scale 1.0 and 0.5; compare vs cleared baseline.
+   2027-01-01, user-set) — DONE, negative on random directions**:
+   (a) Qwen4 39L sensitivity map (`results/runs/layer-sensitivity-qwen4_summary.json`):
+   thresholds differ by layer+channel. Fact 18/39 cross (hot early 1-7,9,10;
+   deep 23-30,32-39 inert, max_delta<0.06@norm2). Instruction 33/39 cross
+   (very hot 1-8 max_delta 5-15; only 23,24,28,35,37,39 inert). Early layers
+   hyper-sensitive to BOTH; instruction footprint wider.
+   (b) Spread probe (uniform random, per-slice 0.5, clean): l24 noise (2->1,3->4);
+   l_anchors(3) mild (2->1,3->2); l_early(10) severe (2->0,3->1); l_even(19)
+   catastrophic (2->0,3->0, compile_errors); l_all(39) catastrophic (2->0,3->0).
+   Spread is high-leverage; uniform spread overdrives early layers.
+   (c) Calibrated schedules (threshold-scaled random dirs, seed 911) evaluated:
+   instruction s0.5/s1.0 on context_style = 0/30, 0/30 (no lift; s1.0 adds
+   compile errors). fact s0.5 on hard probe = 20/25 -> 0/25 (catastrophic,
+   all compile_error incl. stable controls). s1.0 skipped.
+   FINDING: isolated per-layer thresholds DO NOT COMPOSE for joint application
+   (combined perturbation overdrives even at half isolated threshold). The map
+   is a sensitivity profile / per-layer magnitude budget signal, but direction
+   is the missing piece — threshold-calibrated random direction is inert at
+   jointly-safe magnitudes and destructive at isolated-threshold magnitudes.
+   NEXT LEVER: combine per-layer magnitude budget with a LEARNED direction
+   (per-layer SPSA/distill/adapter), not random dirs; or constrain joint
+   total norm to the safe regime (<~1.0) while allocating by sensitivity.
 
 ## Repo layout (quick map)
 
