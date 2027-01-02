@@ -282,17 +282,23 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    2027-01-01, user-set)**: spread residual across all 39 steerable layers
    ([1, n_layer) — contract fact, layer 40 excluded), with per-layer norms
    tuned to MEASURED thresholds; channels = instructions AND facts.
-   Methodology built + offline-validated: `scripts/layer_sensitivity.py`
-   (per-layer fixed direction x norm grid x channel; threshold = first norm
-   crossing 0.2-nat anchor delta). Tiny-model proof: thresholds differ by
-   layer and channel. SERVER RUN QUEUED for the exclusive-GPU window:
-   (a) 39-layer x [0.2,0.5,1.0,2.0] x {fact, instruction} threshold scan,
-   (b) spread probe rerun (`scripts/spread_probe.py`, now records per-seed
-   failure_mode+wall — first attempt contaminated by agent arrival and
-   discarded), (c) calibrated all-layer schedule (norm_l ∝ threshold_l)
-   on instruction + fact targets. Prior contamination note: a random
-   39-layer perturb made hard12 4/5→0/5 but was unverifiable under agent
-   contention — spread IS high-leverage, direction unknown.
+   Methodology + tooling: `scripts/layer_sensitivity.py` (per-layer fixed dir
+   x norm grid x channel; threshold = first norm crossing 0.2-nat anchor
+   delta) + `scripts/build_all_layer_schedule.py` (emits per-channel .npy).
+   (a) DONE — Qwen4 39L map (`results/runs/layer-sensitivity-qwen4_summary.json`):
+   Fact 18/39 layers cross (hot early 1-7,9,10; mid 11-13,16,17,20-22,31; deep
+   23-30,32-39 mostly inert, max_delta<0.06 @norm2). Instruction 33/39 cross
+   (very hot 1-8 max_delta 5-15; broad to 22; thins deep but 25-27,29-34,36,38
+   cross @1.0-2.0; only 23,24,28,35,37,39 inert). Early layers hyper-sensitive
+   to BOTH; instruction footprint much wider than fact.
+   (b) RUNNING (clean, exclusive GPU): spread probe rerun
+   (`scripts/spread_probe.py`, per-seed failure_mode+wall; prior contaminated
+   run discarded). 
+   (c) SCHEDULES BUILT: `results/runs/all-layer-schedules/` scale 1.0
+   (fact total_norm 5.71 over 18 layers; instruction 5.85 over 33) + half-scale.
+   NEXT: after probe lands, evaluate calibrated all-layer vectors on
+   instruction-class (context_style 6 tasks) and fact/general targets (hard15
+   borderline) at scale 1.0 and 0.5; compare vs cleared baseline.
 
 ## Repo layout (quick map)
 
