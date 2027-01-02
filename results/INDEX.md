@@ -12,12 +12,16 @@ Conventions:
 - All bench runs: `reasoning_effort=none`, fixed seeds, temp 0.2, same server binary.
 - Multi-turn repair-loop numbers are harness capability, NOT residual-insight gains; never mix the two.
 
-## Authoritative baselines (final config: q8_0-q5_0 FA kernel, NCMOE=12)
+## Authoritative baselines
 
 | arm | technique | config | result | rundir |
 |---|---|---|---|---|
-| stock | stock-baseline | hard15 t1, 5 seeds | **66.7%** (60/60/73.3/73.3/66.7) | `results/runs/baseline-hard15-t1-5seed-ncmoe12` |
-| insight | **per-task v2 boundaries** | rank-32 worst-token SPSA per failing task | **78.7% (+12.0pt)**, every seed improved | `results/runs/treatment-v2-hard15-t1-5seed-pertask` |
+| stock | stock-baseline | hard15 t1, 5 seeds, ncmoe12 era | 66.7% (60/60/73.3/73.3/66.7), bitwise-stable | `results/runs/baseline-hard15-t1-5seed-ncmoe12-v3` |
+| stock | **rebaseline-ncmoe24** | hard15 t1, 5 seeds, 512K/ncmoe24/MTP-off (CURRENT) | **76.0%** (73.3/66.7/80/86.7/73.3) + measured noise floor (not bitwise-reproducible) | `results/runs/baseline-hard15-t1-5seed-ncmoe24-512k-mtpoff-v3` |
+| insight | per-task v2 boundaries | rank-32 worst-token SPSA per failing task (ncmoe12 era) | 78.7% (+12.0pt), every seed improved | `results/runs/treatment-v2-hard15-t1-5seed-pertask` |
+| stock | context arms (ncmoe24) | 6 convention tasks x 5 seeds x 2 arms | bare 0/30 vs context 29/30 | `results/runs/arms-context-style-ncmoe24` |
+| insight | hard05/hard14 contrast (ncmoe24) | comp02 recipe, 12 fresh seeds | 0/12 = 0/12 both cliffs (stopping rule) | `results/runs/focus-hard05-contrast-ncmoe24` |
+| other | adapter probe | rank-2 lora on gate_inp, live | PASS: scale-0 identity bit-exact | `scripts/adapter_probe.py` |
 
 Per-task passes (of 5 seeds, stock): hard01 5/5 · hard02 1/5 · hard03 5/5 · hard04 5/5 · hard05 0/5 ·
 hard06 5/5 · hard07 5/5 · hard08 5/5 · hard09 0/5 · hard10 5/5 · hard11 1/5 · hard12 3/5 ·

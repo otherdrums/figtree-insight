@@ -278,6 +278,21 @@ trail in `results/INDEX.md` (Composition verdicts table) + `experiments.jsonl`.
    exists. Optional cross-check whenever convenient: patched-no-insight vs
    stock at the benchmark level (should be bit-identical by construction;
    zero-cvec == baseline already shown).
+9. **ALL-LAYER STEERING with per-layer thresholds (current direction,
+   2027-01-01, user-set)**: spread residual across all 39 steerable layers
+   ([1, n_layer) — contract fact, layer 40 excluded), with per-layer norms
+   tuned to MEASURED thresholds; channels = instructions AND facts.
+   Methodology built + offline-validated: `scripts/layer_sensitivity.py`
+   (per-layer fixed direction x norm grid x channel; threshold = first norm
+   crossing 0.2-nat anchor delta). Tiny-model proof: thresholds differ by
+   layer and channel. SERVER RUN QUEUED for the exclusive-GPU window:
+   (a) 39-layer x [0.2,0.5,1.0,2.0] x {fact, instruction} threshold scan,
+   (b) spread probe rerun (`scripts/spread_probe.py`, now records per-seed
+   failure_mode+wall — first attempt contaminated by agent arrival and
+   discarded), (c) calibrated all-layer schedule (norm_l ∝ threshold_l)
+   on instruction + fact targets. Prior contamination note: a random
+   39-layer perturb made hard12 4/5→0/5 but was unverifiable under agent
+   contention — spread IS high-leverage, direction unknown.
 
 ## Repo layout (quick map)
 
